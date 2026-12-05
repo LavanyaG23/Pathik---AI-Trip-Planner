@@ -1,1 +1,688 @@
-{"guides"}
+[
+  {
+    "id": "varanasi",
+    "city": "Varanasi",
+    "aliases": [
+      "varanasi",
+      "banaras",
+      "benares",
+      "kashi"
+    ],
+    "summary": "Varanasi, also called Kashi or Banaras, is one of India's most sacred cities. It sits on the Ganga and has long been a centre of pilgrimage, learning, music and silk weaving.",
+    "status": "draft",
+    "review": {
+      "reviewed": false,
+      "reviewer": null,
+      "reviewed_at": null
+    },
+    "famous_for": {
+      "textiles": [
+        {
+          "name": "Banarasi silk sarees and brocade",
+          "why": "Fine silk woven with gold or silver zari thread. Genuine Banarasi sarees and brocades carry a Geographical Indication (GI) protection.",
+          "citations": [
+            "c2",
+            "c8"
+          ]
+        },
+        {
+          "name": "Handloom versus powerloom",
+          "why": "Handloom pieces take far longer to make and cost more. Ask the seller which one you are buying.",
+          "citations": [
+            "c2"
+          ]
+        }
+      ],
+      "food": [
+        {
+          "name": "Kachori-sabzi and jalebi",
+          "why": "A classic morning meal in the old-city lanes.",
+          "citations": [
+            "c9"
+          ]
+        },
+        {
+          "name": "Tamatar chaat and other chaats",
+          "why": "Spicy, tangy street chaat is a local favourite.",
+          "citations": []
+        },
+        {
+          "name": "Lassi in clay cups",
+          "why": "Thick lassi served in kulhads, often topped with malai.",
+          "citations": [
+            "c10"
+          ]
+        },
+        {
+          "name": "Malaiyo",
+          "why": "A light milk-foam dessert sold on winter mornings.",
+          "citations": []
+        },
+        {
+          "name": "Banarasi paan",
+          "why": "Betel-leaf paan is a long-standing after-meal tradition.",
+          "citations": []
+        }
+      ],
+      "architecture": [
+        {
+          "name": "The ghats",
+          "why": "Long stairways down to the Ganga. Many of the present ghats date from the 18th century.",
+          "citations": [
+            "c3"
+          ]
+        },
+        {
+          "name": "Kashi Vishwanath Temple",
+          "why": "The present temple was built in the 18th century by Ahilyabai Holkar of Indore, and its spires are gold-plated.",
+          "citations": [
+            "c4"
+          ]
+        },
+        {
+          "name": "Sarnath",
+          "why": "A Buddhist site with the Dhamek Stupa and ruins from several ancient periods.",
+          "citations": [
+            "c5"
+          ]
+        }
+      ],
+      "jewellery_and_crafts": [
+        {
+          "name": "Gulabi Meenakari",
+          "why": "Pink enamel work on silver and gold ornaments, a Varanasi speciality with GI protection.",
+          "citations": [
+            "c11",
+            "c8"
+          ]
+        },
+        {
+          "name": "Glass bead jewellery",
+          "why": "Hand-made glass beads are a Varanasi craft, also GI protected.",
+          "citations": [
+            "c8"
+          ]
+        },
+        {
+          "name": "Wooden lacquerware and toys",
+          "why": "Lacquered wooden toys and figures are another GI-protected local craft.",
+          "citations": [
+            "c8"
+          ]
+        }
+      ]
+    },
+    "history_and_faith": [
+      {
+        "name": "A city sacred to Hindus",
+        "why": "Kashi is celebrated in Puranic literature. The Kashi Khanda, a section traditionally associated with the Skanda Purana, is a long praise of the city.",
+        "citations": [
+          "c6"
+        ]
+      },
+      {
+        "name": "A Jyotirlinga of Shiva",
+        "why": "Kashi Vishwanath is regarded as one of the twelve Jyotirlinga shrines of Shiva.",
+        "citations": [
+          "c4"
+        ]
+      },
+      {
+        "name": "An ancient kingdom",
+        "why": "Kashi was an ancient kingdom, counted among the sixteen Mahajanapadas, and appears in epic literature.",
+        "citations": [
+          "c12"
+        ]
+      },
+      {
+        "name": "Liberation by the Ganga",
+        "why": "Many Hindus believe that bathing in the Ganga here, or dying in Kashi, brings moksha (liberation).",
+        "citations": [
+          "c1"
+        ]
+      },
+      {
+        "name": "Sarnath and Buddhism",
+        "why": "Sarnath, near Varanasi, is the site of the Buddha's first sermon.",
+        "citations": [
+          "c5"
+        ]
+      },
+      {
+        "name": "Jain tradition",
+        "why": "According to Jain tradition, Varanasi is the birthplace of Parshvanath, the 23rd Tirthankara.",
+        "citations": [
+          "c1"
+        ]
+      },
+      {
+        "name": "Music, poetry and learning",
+        "why": "The Banaras gharana is known for tabla and thumri. The poet-saints Kabir and Tulsidas are traditionally associated with the city, and Banaras Hindu University is a major institution.",
+        "citations": [
+          "c7"
+        ]
+      }
+    ],
+    "eat": [
+      {
+        "name": "Kachori Gali",
+        "area": "Old city, near Kashi Vishwanath",
+        "why": "A lane known for kachori-sabzi and sweets.",
+        "citations": []
+      },
+      {
+        "name": "Kashi Chat Bhandar",
+        "area": "Godowlia",
+        "why": "A long-running chaat shop, known for tamatar chaat.",
+        "citations": []
+      },
+      {
+        "name": "Blue Lassi",
+        "area": "Old city",
+        "why": "A popular lassi shop with many flavours.",
+        "citations": []
+      },
+      {
+        "name": "Deena Chaat Bhandar",
+        "area": "Godowlia",
+        "why": "A well-known chaat stop.",
+        "citations": []
+      }
+    ],
+    "shop": [
+      {
+        "name": "Vishwanath Gali",
+        "area": "Beside Kashi Vishwanath Temple",
+        "why": "A lane of sarees, bangles and handicrafts.",
+        "citations": []
+      },
+      {
+        "name": "Chowk and Godowlia markets",
+        "area": "Old city",
+        "why": "Busy markets for sarees, brocade and brassware.",
+        "citations": []
+      },
+      {
+        "name": "Thatheri Bazaar",
+        "area": "Old city",
+        "why": "Known for brass and copper utensils.",
+        "citations": []
+      },
+      {
+        "name": "A weavers' cluster or cooperative showroom",
+        "area": "Weaving neighbourhoods and showrooms",
+        "why": "See handloom work first-hand and compare prices before buying.",
+        "citations": []
+      }
+    ],
+    "events": [
+      {
+        "name": "Ganga Aarti",
+        "when": "Every evening",
+        "note": "A ritual of lamps and chanting at the ghats, best known at Dashashwamedh Ghat. Timing follows sunset, so arrive early.",
+        "citations": []
+      },
+      {
+        "name": "Dev Deepawali",
+        "when": "Kartik Purnima, usually November",
+        "note": "The ghats are lit with thousands of lamps. The date follows the lunar calendar and changes each year.",
+        "citations": [
+          "c13"
+        ]
+      },
+      {
+        "name": "Maha Shivaratri",
+        "when": "February or March",
+        "note": "A major festival of Shiva with very large crowds at Kashi Vishwanath. The date changes each year.",
+        "citations": []
+      }
+    ],
+    "tips": [
+      "Look for a silk mark or GI tag and buy from established showrooms. Prices vary a lot.",
+      "Boat rides are quietest at sunrise; the evening aarti is crowded.",
+      "Rules about phones and bags at the Vishwanath temple change, so check locally before you go.",
+      "Dress modestly for temples."
+    ],
+    "citations": [
+      {
+        "id": "c1",
+        "title": "Varanasi (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Varanasi"
+      },
+      {
+        "id": "c2",
+        "title": "Banarasi sari (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Banarasi_sari"
+      },
+      {
+        "id": "c3",
+        "title": "Ghats in Varanasi (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Ghats_in_Varanasi"
+      },
+      {
+        "id": "c4",
+        "title": "Kashi Vishwanath Temple (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Kashi_Vishwanath_Temple"
+      },
+      {
+        "id": "c5",
+        "title": "Sarnath (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Sarnath"
+      },
+      {
+        "id": "c6",
+        "title": "Skanda Purana (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Skanda_Purana"
+      },
+      {
+        "id": "c7",
+        "title": "Benares gharana (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Banaras_Gharana"
+      },
+      {
+        "id": "c8",
+        "title": "Geographical indications in India (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Geographical_indications_in_India"
+      },
+      {
+        "id": "c9",
+        "title": "Kachori (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Kachori"
+      },
+      {
+        "id": "c10",
+        "title": "Lassi (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Lassi"
+      },
+      {
+        "id": "c11",
+        "title": "Meenakari (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Meenakari"
+      },
+      {
+        "id": "c12",
+        "title": "Kashi Kingdom (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Kashi_Kingdom"
+      },
+      {
+        "id": "c13",
+        "title": "Kartika Purnima (Dev Deepawali) (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Dev_Deepawali"
+      },
+      {
+        "id": "c14",
+        "title": "Varanasi (Wikivoyage)",
+        "url": "https://en.wikivoyage.org/wiki/Varanasi"
+      }
+    ]
+  },
+  {
+    "id": "jaipur",
+    "city": "Jaipur",
+    "aliases": [
+      "jaipur",
+      "pink city"
+    ],
+    "summary": "Jaipur, the Pink City, was planned in 1727 by Sawai Jai Singh II. It is known for forts and palaces, block-printed textiles, gems and jewellery, and Rajasthani food.",
+    "status": "draft",
+    "review": {
+      "reviewed": false,
+      "reviewer": null,
+      "reviewed_at": null
+    },
+    "famous_for": {
+      "textiles": [
+        {
+          "name": "Hand block printing",
+          "why": "Carved wooden blocks print patterns on cotton. The nearby villages of Sanganer and Bagru are known for it.",
+          "citations": [
+            "c2",
+            "c3"
+          ]
+        },
+        {
+          "name": "Bandhani and lehariya tie-dye",
+          "why": "Rajasthan's tie-dye traditions are widely sold in Jaipur's markets.",
+          "citations": [
+            "c4"
+          ]
+        },
+        {
+          "name": "Jaipuri razai quilts",
+          "why": "Very light cotton quilts, a popular souvenir.",
+          "citations": []
+        }
+      ],
+      "food": [
+        {
+          "name": "Dal-bati-churma",
+          "why": "Baked wheat balls with lentils and a sweet crumble, a Rajasthani classic.",
+          "citations": [
+            "c5"
+          ]
+        },
+        {
+          "name": "Pyaaz kachori",
+          "why": "A crisp, spiced onion kachori eaten as a snack or breakfast.",
+          "citations": [
+            "c6"
+          ]
+        },
+        {
+          "name": "Ghewar",
+          "why": "A disc-shaped sweet, especially popular around the Teej festival.",
+          "citations": [
+            "c7"
+          ]
+        },
+        {
+          "name": "Laal maas and mirchi vada",
+          "why": "A fiery meat curry and a stuffed chilli fritter, both Rajasthani favourites.",
+          "citations": [
+            "c8"
+          ]
+        }
+      ],
+      "architecture": [
+        {
+          "name": "A planned city",
+          "why": "Jaipur was laid out on a grid with Rajput design and Mughal influences. The old city is washed pink, a tradition linked to a royal visit in 1876.",
+          "citations": [
+            "c1"
+          ]
+        },
+        {
+          "name": "Hawa Mahal",
+          "why": "A 1799 palace façade with hundreds of small windows.",
+          "citations": [
+            "c9"
+          ]
+        },
+        {
+          "name": "Jantar Mantar",
+          "why": "An 18th-century astronomical observatory, a UNESCO World Heritage Site.",
+          "citations": [
+            "c10"
+          ]
+        },
+        {
+          "name": "Amber Fort",
+          "why": "A hilltop fort-palace of the Kachwaha dynasty, part of the UNESCO-listed Hill Forts of Rajasthan.",
+          "citations": [
+            "c11"
+          ]
+        }
+      ],
+      "jewellery_and_crafts": [
+        {
+          "name": "Kundan and meenakari jewellery",
+          "why": "Gold with set stones (kundan) and coloured enamel (meenakari) are classic Jaipur styles.",
+          "citations": [
+            "c12",
+            "c13"
+          ]
+        },
+        {
+          "name": "Gemstones",
+          "why": "Jaipur is a major centre for cutting and trading coloured gemstones. Buy only with a certificate.",
+          "citations": []
+        },
+        {
+          "name": "Lac bangles",
+          "why": "Colourful bangles made from lac, sold in the old-city bazaars.",
+          "citations": []
+        },
+        {
+          "name": "Blue pottery",
+          "why": "A glazed ceramic with cobalt-blue patterns, closely identified with Jaipur.",
+          "citations": []
+        },
+        {
+          "name": "Mojari (jutti) shoes",
+          "why": "Hand-crafted leather shoes, a popular buy.",
+          "citations": [
+            "c14"
+          ]
+        }
+      ]
+    },
+    "history_and_faith": [
+      {
+        "name": "A young capital",
+        "why": "Founded in 1727, Jaipur succeeded Amber as the Kachwaha capital. As an 18th-century planned city it has no ancient scriptural references of its own; older sacred sites nearby draw on earlier traditions.",
+        "citations": [
+          "c1"
+        ]
+      },
+      {
+        "name": "Govind Dev Ji Temple",
+        "why": "A Krishna temple in the City Palace area, central to the city's devotional life.",
+        "citations": [
+          "c15"
+        ]
+      },
+      {
+        "name": "Galta Ji",
+        "why": "An old pilgrimage complex in the hills, with sacred water tanks, associated with the sage Galav.",
+        "citations": [
+          "c16"
+        ]
+      },
+      {
+        "name": "Shila Devi at Amber",
+        "why": "The goddess Shila Devi is the Kachwaha family's patron deity, worshipped at a temple in Amber Fort.",
+        "citations": [
+          "c11"
+        ]
+      }
+    ],
+    "eat": [
+      {
+        "name": "Laxmi Misthan Bhandar (LMB)",
+        "area": "Johari Bazaar",
+        "why": "A heritage sweet and snack shop, known for ghewar and Rajasthani sweets.",
+        "citations": []
+      },
+      {
+        "name": "Rawat Mishthan Bhandar",
+        "area": "Sindhi Camp area",
+        "why": "Known for pyaaz kachori and mawa kachori.",
+        "citations": []
+      },
+      {
+        "name": "Lassiwala",
+        "area": "MI Road",
+        "why": "A famous lassi shop serving clay cups.",
+        "citations": []
+      },
+      {
+        "name": "Masala Chowk",
+        "area": "Ram Niwas Bagh",
+        "why": "A food court with many Rajasthani street-food stalls.",
+        "citations": []
+      }
+    ],
+    "shop": [
+      {
+        "name": "Johari Bazaar",
+        "area": "Old city",
+        "why": "Jewellery, gemstones and textiles.",
+        "citations": []
+      },
+      {
+        "name": "Bapu Bazaar",
+        "area": "Old city",
+        "why": "Juttis, bandhani, textiles and souvenirs.",
+        "citations": []
+      },
+      {
+        "name": "Tripolia Bazaar",
+        "area": "Old city",
+        "why": "Lac bangles, brassware and utensils.",
+        "citations": []
+      },
+      {
+        "name": "Sanganer",
+        "area": "About 15 km south of the centre",
+        "why": "Block-printing workshops where you can watch the craft.",
+        "citations": [
+          "c3"
+        ]
+      },
+      {
+        "name": "Anokhi Museum of Hand Printing",
+        "area": "Amber",
+        "why": "A museum about hand block printing, useful before you buy.",
+        "citations": []
+      },
+      {
+        "name": "Rajasthali emporium",
+        "area": "Central Jaipur",
+        "why": "A state-run handicraft store, handy for fixed prices and authenticity.",
+        "citations": []
+      }
+    ],
+    "events": [
+      {
+        "name": "Jaipur Literature Festival",
+        "when": "Usually January",
+        "note": "A large annual literature festival. Dates and venues change each year.",
+        "citations": [
+          "c17"
+        ]
+      },
+      {
+        "name": "Makar Sankranti kite flying",
+        "when": "Around 14 January",
+        "note": "Rooftops fill with kite flyers.",
+        "citations": [
+          "c18"
+        ]
+      },
+      {
+        "name": "Gangaur",
+        "when": "March or April",
+        "note": "A festival with processions honouring Gauri. The date follows the lunar calendar.",
+        "citations": [
+          "c19"
+        ]
+      },
+      {
+        "name": "Teej",
+        "when": "Monsoon (July or August)",
+        "note": "Festive processions and sweets such as ghewar. The date follows the lunar calendar.",
+        "citations": [
+          "c7"
+        ]
+      }
+    ],
+    "tips": [
+      "Ask whether a print is hand block printed or screen printed, and compare prices in more than one shop.",
+      "Buy gemstones and silver jewellery only with a certificate or from a trusted seller.",
+      "Many old-city markets close on certain days, often Sunday. Check before you go.",
+      "Start forts early to beat the heat and the crowds."
+    ],
+    "citations": [
+      {
+        "id": "c1",
+        "title": "Jaipur (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Jaipur"
+      },
+      {
+        "id": "c2",
+        "title": "Woodblock printing (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Woodblock_printing"
+      },
+      {
+        "id": "c3",
+        "title": "Sanganer (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Sanganer"
+      },
+      {
+        "id": "c4",
+        "title": "Bandhani (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Bandhani"
+      },
+      {
+        "id": "c5",
+        "title": "Dal bati (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Dal_bati"
+      },
+      {
+        "id": "c6",
+        "title": "Kachori (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Kachori"
+      },
+      {
+        "id": "c7",
+        "title": "Teej (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Teej"
+      },
+      {
+        "id": "c8",
+        "title": "Rajasthani cuisine (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Rajasthani_cuisine"
+      },
+      {
+        "id": "c9",
+        "title": "Hawa Mahal (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Hawa_Mahal"
+      },
+      {
+        "id": "c10",
+        "title": "Jantar Mantar, Jaipur (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Jantar_Mantar,_Jaipur"
+      },
+      {
+        "id": "c11",
+        "title": "Amber Fort (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Amer_Fort"
+      },
+      {
+        "id": "c12",
+        "title": "Kundan (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Kundan"
+      },
+      {
+        "id": "c13",
+        "title": "Meenakari (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Meenakari"
+      },
+      {
+        "id": "c14",
+        "title": "Jutti (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Jutti"
+      },
+      {
+        "id": "c15",
+        "title": "Govind Dev Ji Temple (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Govind_Dev_Ji_Temple"
+      },
+      {
+        "id": "c16",
+        "title": "Galtaji (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Galtaji"
+      },
+      {
+        "id": "c17",
+        "title": "Jaipur Literature Festival (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Jaipur_Literature_Festival"
+      },
+      {
+        "id": "c18",
+        "title": "Makar Sankranti (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Makar_Sankranti"
+      },
+      {
+        "id": "c19",
+        "title": "Gangaur (Wikipedia)",
+        "url": "https://en.wikipedia.org/wiki/Gangaur"
+      },
+      {
+        "id": "c20",
+        "title": "Jaipur (Wikivoyage)",
+        "url": "https://en.wikivoyage.org/wiki/Jaipur"
+      }
+    ]
+  }
+]
