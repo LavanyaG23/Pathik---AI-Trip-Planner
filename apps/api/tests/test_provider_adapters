@@ -1,0 +1,304 @@
+from collections.abc import Callable
+
+import httpx
+import pytest
+from pathik.adapters.providers.http import CircuitBreaker, ProviderClient, TTLCache
+from pathik.adapters.providers.nominatim import NominatimGeocoder, NominatimHotels
+from pathik.adapters.providers.osrm import OsrmRouter
+from pathik.adapters.providers.wikipedia import WikipediaPlaces
+from pathik.application.ports import ProviderError
+from pathik.domain.geo import LatLon
+
+Handler = Callable[[httpx.Request], httpx.Response]
+
+
+class Recorder:
+    def __init__(self, handler: Handler) -> None:
+        self.requests: list[httpx.Request] = []
+        self.sleeps: list[float] = []
+        self._handler = handler
+
+    def client(self, **options: object) -> ProviderClient:
+        def respond(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            return self._handler(request)
+
+        async def sleep(seconds: float) -> None:
+            self.sleeps.append(seconds)
+
+        http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        return ProviderClient("test", http, sleep=sleep, **options)  # type: ignore[arg-type]
+
+
+async def test_retries_server_errors_then_succeeds() -> None:
+    calls = iter([503, 500, 200])
+    rec = Recorder(lambda r: httpx.Response(next(calls), json={"ok": True}))
+    client = rec.client(backoff=0.5)
+    assert await client.get_json("https://x.test/a") == {"ok": True}
+    assert len(rec.requests) == 3
+    assert rec.sleeps == [0.5, 1.0]
+
+
+async def test_gives_up_after_the_attempt_limit() -> None:
+    rec = Recorder(lambda r: httpx.Response(502))
+    with pytest.raises(ProviderError, match="HTTP 502"):
+        await rec.client(attempts=2).get_json("https://x.test/a")
+    assert len(rec.requests) == 2
+
+
+async def test_client_errors_are_not_retried() -> None:
+    rec = Recorder(lambda r: httpx.Response(404))
+    with pytest.raises(ProviderError, match="HTTP 404"):
+        await rec.client().get_json("https://x.test/a")
+    assert len(rec.requests) == 1
+
+
+async def test_rate_limit_waits_for_retry_after() -> None:
+    calls = iter([429, 200])
+    rec = Recorder(
+        lambda r: httpx.Response(next(calls), json={"n": 1}, headers={"retry-after": "3"})
+    )
+    assert await rec.client(backoff=0.1).get_json("https://x.test/a") == {"n": 1}
+    assert rec.sleeps == [3.0]
+
+
+async def test_network_errors_and_bad_json_become_provider_errors() -> None:
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    with pytest.raises(ProviderError, match="ConnectError"):
+        await Recorder(boom).client(attempts=1).get_json("https://x.test/a")
+    with pytest.raises(ProviderError, match="invalid JSON"):
+        await (
+            Recorder(lambda r: httpx.Response(200, text="<html>"))
+            .client(attempts=1)
+            .get_json("https://x.test/a")
+        )
+
+
+async def test_responses_are_cached_per_url_and_params() -> None:
+    rec = Recorder(lambda r: httpx.Response(200, json={"q": r.url.params.get("q")}))
+    client = rec.client()
+    assert await client.get_json("https://x.test/s", {"q": "a"}) == {"q": "a"}
+    assert await client.get_json("https://x.test/s", {"q": "a"}) == {"q": "a"}
+    assert await client.get_json("https://x.test/s", {"q": "b"}) == {"q": "b"}
+    assert len(rec.requests) == 2
+
+
+async def test_identical_concurrent_requests_share_one_call() -> None:
+    import asyncio
+
+    rec = Recorder(lambda r: httpx.Response(200, json=[1]))
+    client = rec.client()
+    results = await asyncio.gather(*(client.get_json("https://x.test/a") for _ in range(5)))
+    assert results == [[1]] * 5
+    assert len(rec.requests) == 1
+
+
+async def test_minimum_interval_spaces_requests() -> None:
+    now = [100.0]
+    rec = Recorder(lambda r: httpx.Response(200, json=[]))
+    client = rec.client(min_interval=1.0, clock=lambda: now[0])
+    await client.get_json("https://x.test/a")
+    await client.get_json("https://x.test/b")
+    assert rec.sleeps == [1.0]
+
+
+async def test_breaker_opens_after_repeated_failures_and_recovers() -> None:
+    now = [0.0]
+    state = {"up": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200 if state["up"] else 500, json={"ok": True})
+
+    rec = Recorder(handler)
+    breaker = CircuitBreaker(threshold=2, cooldown=30, clock=lambda: now[0])
+    client = rec.client(attempts=1, breaker=breaker, clock=lambda: now[0])
+    for n in range(2):
+        with pytest.raises(ProviderError):
+            await client.get_json(f"https://x.test/{n}")
+    sent = len(rec.requests)
+    with pytest.raises(ProviderError, match="temporarily unavailable"):
+        await client.get_json("https://x.test/blocked")
+    assert len(rec.requests) == sent  # failed fast without calling out
+
+    now[0] = 31
+    state["up"] = True
+    assert await client.get_json("https://x.test/back") == {"ok": True}
+    assert await client.get_json("https://x.test/again") == {"ok": True}
+
+
+def test_cache_expires_and_evicts() -> None:
+    now = [0.0]
+    cache = TTLCache(max_entries=2, clock=lambda: now[0])
+    cache.set("a", 1, ttl=10)
+    cache.set("b", 2, ttl=10)
+    cache.set("c", 3, ttl=10)
+    assert cache.get("a") is None  # evicted as least recently used
+    assert cache.get("b") == 2
+    now[0] = 11
+    assert cache.get("b") is None
+
+
+NOMINATIM_SEARCH = [
+    {
+        "lat": "21.2379",
+        "lon": "81.6337",
+        "name": "Raipur",
+        "display_name": "Raipur, Chhattisgarh, India",
+        "osm_type": "relation",
+        "osm_id": 1234,
+    }
+]
+
+
+async def test_geocoder_prefers_india_then_falls_back_worldwide() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        india = request.url.params.get("countrycodes") == "in"
+        return httpx.Response(200, json=[] if india else NOMINATIM_SEARCH)
+
+    rec = Recorder(handler)
+    geocoder = NominatimGeocoder(rec.client(), "https://nominatim.test")
+    place = await geocoder.geocode("Raipur")
+    assert place is not None
+    assert (place.id, place.name, place.lat) == ("nominatim:relation1234", "Raipur", 21.2379)
+    assert [r.url.params.get("countrycodes") for r in rec.requests] == ["in", None]
+
+
+async def test_geocoder_returns_none_when_nothing_matches() -> None:
+    geocoder = NominatimGeocoder(
+        Recorder(lambda r: httpx.Response(200, json=[])).client(), "http://n"
+    )
+    assert await geocoder.geocode("Atlantis") is None
+
+
+async def test_reverse_town_cleans_names_and_never_fails() -> None:
+    payload = {
+        "lat": "22.9",
+        "lon": "82.1",
+        "osm_type": "node",
+        "osm_id": 7,
+        "address": {"state_district": "Bilaspur Tahsil"},
+    }
+    ok = NominatimGeocoder(
+        Recorder(lambda r: httpx.Response(200, json=payload)).client(), "http://n"
+    )
+    assert (await ok.reverse_town(LatLon(22.9, 82.1))).name == "Bilaspur"
+
+    down = NominatimGeocoder(Recorder(lambda r: httpx.Response(500)).client(attempts=1), "http://n")
+    fallback = await down.reverse_town(LatLon(22.9, 82.1))
+    assert fallback.name == "Roadside stop"
+
+
+async def test_hotels_are_filtered_and_ranked() -> None:
+    def item(name: str, kind: str, osm_id: int, stars: str | None = None) -> dict[str, object]:
+        return {
+            "name": name,
+            "type": kind,
+            "lat": "22.9",
+            "lon": "82.1",
+            "osm_type": "node",
+            "osm_id": osm_id,
+            "extratags": {"stars": stars} if stars else {},
+        }
+
+    items = [
+        item("Government Guest House", "guest_house", 1),
+        item("Boys Hostel", "hostel", 2),
+        item("Hotel Gupta", "hotel", 3),
+        item("Hotel Gupta", "hotel", 4),  # duplicate name
+        item("Taj Residency", "hotel", 5),  # chain, so four stars
+        item("Sunrise Inn", "motel", 6, "3"),
+        item("Some Cafe", "cafe", 7),
+    ]
+    provider = NominatimHotels(
+        Recorder(lambda r: httpx.Response(200, json=items)).client(), "http://n"
+    )
+    hotels = await provider.find(LatLon(22.9, 82.1))
+    assert [h.name for h in hotels] == ["Sunrise Inn", "Hotel Gupta", "Taj Residency"]
+    assert [h.est_price_inr for h in hotels] == [2600, 2000, 4800]
+    assert all(h.price_is_guess for h in hotels)
+
+
+async def test_hotel_search_widens_then_gives_up_quietly() -> None:
+    rec = Recorder(lambda r: httpx.Response(200, json=[]))
+    assert await NominatimHotels(rec.client(), "http://n").find(LatLon(22.9, 82.1)) == []
+    assert len(rec.requests) == 2  # a wider area was tried
+    down = NominatimHotels(Recorder(lambda r: httpx.Response(500)).client(attempts=1), "http://n")
+    assert await down.find(LatLon(22.9, 82.1)) == []
+
+
+OSRM_ROUTE = {
+    "code": "Ok",
+    "routes": [
+        {
+            "distance": 638000,
+            "duration": 38580,
+            "geometry": {"coordinates": [[81.63, 21.23], [82.97, 25.31]]},
+            "legs": [
+                {
+                    "distance": 300000,
+                    "duration": 18000,
+                    "steps": [
+                        {"geometry": {"coordinates": [[81.63, 21.23], [82.0, 22.0]]}},
+                        {"geometry": {"coordinates": [[82.0, 22.0], [82.5, 23.0]]}},
+                    ],
+                },
+                {"distance": 338000, "duration": 20580, "steps": []},
+            ],
+        }
+    ],
+}
+
+
+async def test_osrm_overview_and_legs() -> None:
+    rec = Recorder(lambda r: httpx.Response(200, json=OSRM_ROUTE))
+    router = OsrmRouter(rec.client(), "https://osrm.test")
+    overview = await router.overview(LatLon(21.23, 81.63), LatLon(25.31, 82.97))
+    assert overview.distance_km == 638
+    assert overview.duration_min == 643
+    assert overview.geometry[0] == LatLon(21.23, 81.63)  # GeoJSON is lon,lat; we use lat,lon
+    legs = await router.legs([LatLon(21.23, 81.63), LatLon(23, 82.5), LatLon(25.31, 82.97)])
+    assert [round(leg.distance_km) for leg in legs] == [300, 338]
+    assert len(legs[0].geometry) == 4
+    assert "/81.63000,21.23000;82.50000,23.00000;82.97000,25.31000" in str(rec.requests[-1].url)
+
+
+async def test_osrm_without_a_route_is_a_provider_error() -> None:
+    rec = Recorder(lambda r: httpx.Response(200, json={"code": "NoRoute", "routes": []}))
+    with pytest.raises(ProviderError):
+        await OsrmRouter(rec.client(), "http://o").overview(LatLon(0, 0), LatLon(1, 1))
+
+
+async def test_wikipedia_keeps_sights_and_sends_identification() -> None:
+    payload = {
+        "query": {
+            "pages": {
+                "1": {
+                    "pageid": 1,
+                    "title": "Rihand Dam",
+                    "description": "Dam and reservoir in Uttar Pradesh",
+                    "coordinates": [{"lat": 24.0, "lon": 83.0}],
+                },
+                "2": {
+                    "pageid": 2,
+                    "title": "Some Village",
+                    "description": "Village in India",
+                    "coordinates": [{"lat": 24.1, "lon": 83.1}],
+                },
+                "3": {"pageid": 3, "title": "No Coordinates", "description": "Fort"},
+                "4": {
+                    "pageid": 4,
+                    "title": "Dhumnath Temple",
+                    "description": "Hindu temple",
+                    "coordinates": [{"lat": 22.85, "lon": 82.45}],
+                },
+            }
+        }
+    }
+    rec = Recorder(lambda r: httpx.Response(200, json=payload))
+    places = WikipediaPlaces(rec.client(), "https://wiki.test/w/api.php", "PathikTest/1.0")
+    found = await places.nearby(LatLon(24.0, 83.0))
+    assert [(p.page_id, p.kind.value) for p in found] == [(1, "sight"), (4, "temple")]
+    assert rec.requests[0].headers["api-user-agent"] == "PathikTest/1.0"
+    assert rec.requests[0].url.params["ggscoord"] == "24.0000|83.0000"
