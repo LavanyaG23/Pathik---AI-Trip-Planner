@@ -1,1 +1,14 @@
-{"cities"}
+{
+  "cities": [
+    {"id": "varanasi", "name": "Varanasi", "region": "Uttar Pradesh", "aliases": ["varanasi", "banaras", "benares", "kashi"], "wikipedia": "Varanasi", "wikivoyage": "Varanasi"},
+    {"id": "jaipur", "name": "Jaipur", "region": "Rajasthan", "aliases": ["jaipur"], "wikipedia": "Jaipur", "wikivoyage": "Jaipur"},
+    {"id": "delhi", "name": "Delhi", "region": "Delhi", "aliases": ["delhi", "new delhi"], "wikipedia": "Delhi", "wikivoyage": "Delhi"},
+    {"id": "agra", "name": "Agra", "region": "Uttar Pradesh", "aliases": ["agra"], "wikipedia": "Agra", "wikivoyage": "Agra"},
+    {"id": "udaipur", "name": "Udaipur", "region": "Rajasthan", "aliases": ["udaipur"], "wikipedia": "Udaipur", "wikivoyage": "Udaipur"},
+    {"id": "jodhpur", "name": "Jodhpur", "region": "Rajasthan", "aliases": ["jodhpur"], "wikipedia": "Jodhpur", "wikivoyage": "Jodhpur"},
+    {"id": "amritsar", "name": "Amritsar", "region": "Punjab", "aliases": ["amritsar"], "wikipedia": "Amritsar", "wikivoyage": "Amritsar"},
+    {"id": "lucknow", "name": "Lucknow", "region": "Uttar Pradesh", "aliases": ["lucknow"], "wikipedia": "Lucknow", "wikivoyage": "Lucknow"},
+    {"id": "ujjain", "name": "Ujjain", "region": "Madhya Pradesh", "aliases": ["ujjain", "avantika"], "wikipedia": "Ujjain", "wikivoyage": "Ujjain"},
+    {"id": "raipur", "name": "Raipur", "region": "Chhattisgarh", "aliases": ["raipur"], "wikipedia": "Raipur", "wikivoyage": "Raipur"}
+  ]
+}
