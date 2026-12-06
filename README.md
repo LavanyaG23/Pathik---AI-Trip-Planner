@@ -11,10 +11,11 @@ model before it is shown. A model, when configured, classifies a message, fills 
 rewords a reply, and a reworded reply that introduces any number is thrown away. With no model key, everything
 still works.
 
-**Status:** the web app, the API, the planner, the conversation graph, expenses, city guides and the guide-building
-pipeline are built and tested. Not yet done: real member sign-in (guests only), reviewed city guides, live
-events/ratings/weather, live train and flight fares (they are estimates), the nightly evaluation suite, and a
-production deployment. See [`docs/build-plan.md`](docs/build-plan.md) for the phase-by-phase status.
+**Status:** the web app, API, planner, conversation graph, expenses, city guides and guide-building pipeline are
+built and tested. Container deployment support and a Render guide are included, but the app is not hosted yet.
+Not yet done: real member sign-in (guests only), reviewed city guides, live events/ratings/weather, live train and
+flight fares (they are estimates), and the nightly evaluation suite. See [`docs/build-plan.md`](docs/build-plan.md)
+for the phase-by-phase status.
 
 ## Contents
 
@@ -259,7 +260,8 @@ The dev server proxies `/healthz` and `/v1` to `http://localhost:8000`. To use a
 `CORS_ORIGINS` only allows 5173 by default, so close the other process or add the new origin to `CORS_ORIGINS`.
 The header shows "API online" when the backend is reachable.
 
-**Everything in containers** (PostgreSQL, Redis and the API): `docker compose up --build`, then run the UI as above.
+**Everything in containers** (PostgreSQL, Redis, API and web UI): `docker compose up --build`, then open
+http://localhost:5173. The web container proxies API and event-stream requests to the API service.
 
 **Other commands**
 
@@ -277,9 +279,9 @@ uv run python apps/api/scripts/live_plan.py "Plan a trip from Raipur to Varanasi
 | Environment | What runs | How |
 | --- | --- | --- |
 | **Local, minimal** | API and UI on your machine, SQLite file, no Redis, no model | The commands above |
-| **Local, full** | API container, PostgreSQL 16, Redis 7 | `docker compose up --build`. The API container applies migrations (`alembic upgrade head`) before serving, and the compose file sets `AUTO_CREATE_SCHEMA=false` and `REDIS_URL`. It has not been run in every environment, so treat it as a starting point |
+| **Local, full** | API and web containers, PostgreSQL 16, Redis 7 | `docker compose up --build`. The API container applies migrations before serving; Compose sets `AUTO_CREATE_SCHEMA=false` and `REDIS_URL`. |
 | **CI** | GitHub Actions, `.github/workflows/ci.yml` | API (ruff, mypy, pytest with coverage), web (type check, build, generated-types drift), migrations up/down/up on PostgreSQL with the API started against PostgreSQL and Redis, image build with a vulnerability scan, `pip-audit` and `npm audit`. The workflow has not yet run on GitHub |
-| **Deployment (planned)** | Render web service for the API container, managed PostgreSQL and Redis | [`docs/adr/0001-deployment-target.md`](docs/adr/0001-deployment-target.md). Not deployed. Migrations run as a release step; the container is a slim, non-root Python 3.12 image. The UI builds to static files (`npm run build`, output in `apps/web/dist`); where to host them is not decided |
+| **Deployment (not hosted yet)** | Render Docker web services, managed PostgreSQL and Redis | Follow [`docs/deployment-render.md`](docs/deployment-render.md). Deploy the API and same-origin web proxy as separate services; run migrations as a pre-deploy command. |
 
 Key settings, all environment variables or a `.env` file (see
 [`docs/backend-architecture.md`](docs/backend-architecture.md#11-configuration) for the full list):

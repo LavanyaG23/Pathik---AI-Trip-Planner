@@ -12,6 +12,7 @@ These documents describe what the backend and AI layers need to provide so the w
 | [city-guide.md](city-guide.md) | What a city is famous for (textiles, food, architecture, crafts, history and faith, where to eat and shop, events): sources, pipeline, review, validator, UI |
 | [build-plan.md](build-plan.md) | Phased delivery plan, acceptance criteria, and the UI migration steps |
 | [adr/0001-deployment-target.md](adr/0001-deployment-target.md) | Render as the first host |
+| [deployment-render.md](deployment-render.md) | Deploy the API, web proxy, PostgreSQL and Redis on Render |
 | [adr/0002-chat-first-api.md](adr/0002-chat-first-api.md) | Why the API is organised around chats, with REST plus SSE |
 | [adr/0003-deterministic-core-llm-edges.md](adr/0003-deterministic-core-llm-edges.md) | What the LLM may and may not decide |
 
