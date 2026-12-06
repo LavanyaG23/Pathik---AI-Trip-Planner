@@ -9,9 +9,9 @@ The API and web Dockerfiles use the repository root as the build context.
 In the Render dashboard, create:
 
 - A managed PostgreSQL database (PostgreSQL 16).
-- A managed Redis-compatible key-value service.
+- Optionally, a managed Redis-compatible key-value service if your plan includes one.
 
-Keep both services private. Use their **internal** connection URLs for the API service. Do not use the sample
+Keep these services private. Use their **internal** connection URLs for the API service. Do not use the sample
 credentials from `docker-compose.yml`.
 
 ## 2. Deploy the API
@@ -22,7 +22,7 @@ Create a Render **Web Service** from the GitHub repository:
 - Dockerfile path: `apps/api/Dockerfile`
 - Docker build context: `.`
 - Health check path: `/readyz`
-- Pre-deploy command: `alembic -c apps/api/alembic.ini upgrade head`
+- Paid plan: pre-deploy command `alembic -c apps/api/alembic.ini upgrade head`
 
 Set these environment variables on the API service:
 
@@ -31,7 +31,7 @@ Set these environment variables on the API service:
 | `ENVIRONMENT` | `production` |
 | `AUTO_CREATE_SCHEMA` | `false` |
 | `DATABASE_URL` | Internal Postgres URL with the scheme `postgresql+asyncpg://` |
-| `REDIS_URL` | Internal Redis URL |
+| `REDIS_URL` | Optional. Internal Redis URL; leave unset if you do not have Redis |
 | `CHECKPOINTER` | `postgres` |
 | `GUEST_JWT_SECRET` | A newly generated, high-entropy secret |
 | `TRUSTED_PROXY_HOPS` | `1` |
@@ -44,8 +44,18 @@ but use the `postgresql+asyncpg://` scheme expected by this application. Add a U
 contains reserved URL characters. Set `CORS_ORIGINS` to a JSON list containing the web service's public origin,
 for example `["https://pathik-web.onrender.com"]`.
 
-Render's pre-deploy command requires a plan that supports pre-deploy commands. If unavailable, run the Alembic
-command as a one-off job against the production database before deploying API code that requires the migration.
+Redis is optional for a single API instance. If `REDIS_URL` is unset, rate limits use in-process memory and
+are not shared across instances or retained across restarts. Configure Redis before scaling to multiple instances.
+
+Render restricts pre-deploy commands on Free instances. For a Free single-instance deployment, leave that field
+blank and set **Docker Command** to:
+
+```sh
+/bin/sh -c alembic -c apps/api/alembic.ini upgrade head && exec uvicorn pathik.api.main:app --app-dir apps/api/src --host 0.0.0.0 --port $PORT
+```
+
+This runs the idempotent migration before the API each time the instance starts. Keep this configuration to one
+API instance; for scaled or zero-downtime production deployments, use a paid pre-deploy command instead.
 
 ## 3. Deploy the web UI
 
@@ -66,7 +76,7 @@ After both services deploy:
 
 1. Open the web service URL and confirm the UI loads.
 2. Visit `/healthz` on the web service; it should return the API liveness response.
-3. Visit `/readyz` on the web service; it should report the database and Redis ready.
+3. Visit `/readyz` on the web service; it should report the database ready.
 4. Create a guest chat and submit a small trip request. Confirm progress events stream and the itinerary is saved.
 
 Set `ANTHROPIC_API_KEY` only as a Render secret; never put it in source control or frontend build variables.
