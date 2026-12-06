@@ -2,9 +2,11 @@ from pathlib import Path
 from typing import Any
 
 from conftest import auth
-from fake_providers import FakeProviders
+from fake_providers import FakeProviders, FakeSacredSites
 from fastapi.testclient import TestClient
 from pathik.api.main import create_app
+from pathik.domain.itinerary import StopType
+from pathik.domain.trip import Place
 from test_runs_api import make_settings, new_chat, send, wait_for
 
 
@@ -28,8 +30,8 @@ def stops(artifact: dict[str, Any], prefix: str = "wiki-") -> list[tuple[int, st
     ]
 
 
-def client(tmp_path: Path) -> TestClient:
-    return TestClient(create_app(make_settings(tmp_path), FakeProviders()))
+def client(tmp_path: Path, providers: FakeProviders | None = None) -> TestClient:
+    return TestClient(create_app(make_settings(tmp_path), providers or FakeProviders()))
 
 
 def patch(
@@ -180,6 +182,46 @@ def test_adding_a_place_found_near_the_day(tmp_path: Path) -> None:
         assert again.status_code == 422
         far = patch(api, headers, new, {"op": "add_place", "day": 4, "source_id": "wikipedia:2003"})
         assert far.status_code == 422 and "not near" in far.json()["detail"]
+
+
+def test_sacred_sites_can_be_removed_and_added_back(tmp_path: Path) -> None:
+    site = Place(
+        page_id=123456,
+        title="Kashi Vishwanath Jyotirlinga",
+        description="Jyotirlinga; Hindu temple",
+        lat=25.3109,
+        lon=83.0109,
+        kind=StopType.TEMPLE,
+        score=13,
+        url="https://www.wikidata.org/wiki/Q123456",
+        source_id="wikidata:Q123456",
+        wikidata_id="Q123456",
+    )
+    providers = FakeProviders(sacred_sites=FakeSacredSites([site]))
+    with client(tmp_path, providers) as api:
+        headers = auth(api.post("/v1/auth/guest").json()["access_token"])
+        _, original = plan(api, headers, "from Raipur to Varanasi by train for 4 days")
+        sacred_stop = next(
+            (day["day_number"], stop["id"])
+            for day in original["itinerary"]["days"]
+            for stop in day["stops"]
+            if stop["source_id"] == site.source_key
+        )
+        day, stop_id = sacred_stop
+
+        removed = patch(api, headers, original, {"op": "remove_stop", "stop_id": stop_id})
+        assert removed.status_code == 200, removed.text
+        response = patch(
+            api,
+            headers,
+            removed.json()["artifact"],
+            {"op": "add_place", "day": day, "source_id": site.source_key},
+        )
+
+        assert response.status_code == 200, response.text
+        artifact = response.json()["artifact"]
+        assert (day, site.stop_id) in stops(artifact, prefix="place-")
+        assert site.source_key in artifact["itinerary"]["tool_result_ids"]
 
 
 def test_invalid_operations_are_rejected_without_saving(tmp_path: Path) -> None:

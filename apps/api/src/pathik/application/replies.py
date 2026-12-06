@@ -5,8 +5,8 @@ from pathik.domain.route_request import RouteRequest
 from pathik.domain.trip import RoutePlan, TripExtras
 
 HELP = (
-    "I can plan a road, train or flight trip between any places. Try “Plan a trip from Raipur to "
-    "Varanasi by road for 7 days” or “Plan my trip from Raipur to Jaipur and back to Delhi”."
+    "I can plan a city break or a road, train or flight trip. Try “Explore Hyderabad for 2 days” "
+    "or “Plan a trip from Raipur to Varanasi by road for 7 days”."
 )
 
 
@@ -48,12 +48,29 @@ def options_text(req: RouteRequest, extras: TripExtras) -> str:
 
 def plan_text(req: RouteRequest, plan: RoutePlan, *, edited: bool) -> str:
     extras, itinerary = plan.extras, plan.itinerary
-    mode_word = {"road": "by road", "train": "by train", "flight": "by flight"}[str(extras.mode)]
+    mode_word = {
+        "road": "by road",
+        "train": "by train",
+        "flight": "by flight",
+        "local": "city plan",
+    }[str(extras.mode)]
     lines = [
         f"{'Updated: ' if edited else ''}{extras.route_label} {mode_word}, {extras.days} days for "
         f"{_plural(req.travellers, 'traveller')}."
     ]
-    if extras.mode == "road":
+    if extras.mode == "local":
+        lines.append(
+            f"Local travel between stops is about {hours_minutes(extras.travel_minutes)} in total."
+        )
+        for day in itinerary.days:
+            visits = [
+                stop.name
+                for stop in day.stops
+                if stop.kind.value in {"sight", "temple", "food", "event", "shopping"}
+            ]
+            if visits:
+                lines.append(f"• Day {day.day_number}: {_join(visits)}")
+    elif extras.mode == "road":
         lines.append(
             f"Distance: {extras.distance_km} km, about {hours_minutes(extras.travel_minutes)} of "
             f"driving (with a traffic allowance). At {req.drive_hours_per_day:g} h a day that's "
@@ -95,8 +112,10 @@ def plan_text(req: RouteRequest, plan: RoutePlan, *, edited: bool) -> str:
     if plan.skipped:
         lines.append(f"I couldn't find {', '.join(plan.skipped)}, so it's left out.")
     lines.append("The itinerary passed Pathik's validation checks.")
-    lines.append(
-        "Open the panel on the right for the map, hotels and cost breakdown. All costs are "
-        "estimates."
+    panel_contents = (
+        "map, local routes and costs"
+        if extras.mode == "local"
+        else "map, hotels and cost breakdown"
     )
+    lines.append(f"Open the panel on the right for the {panel_contents}. All costs are estimates.")
     return "\n".join(lines)

@@ -75,6 +75,9 @@ export async function* planRoute(req: RouteRequest): AsyncGenerator<PlanEvent, v
   yield step("geocode", "Finding the places on the map");
   const geo: GeoPlace[] = [];
   for (const [i, name] of req.waypoints.entries()) {
+    if (req.mode === "local" && i > 0 && name.toLowerCase() === req.waypoints[i - 1].toLowerCase()) {
+      continue;
+    }
     const found = await geocode(name);
     if (found) geo.push(found);
     else if (i < 2) throw new Error(`I couldn't find “${name}” on the map. Check the spelling.`);
@@ -84,10 +87,13 @@ export async function* planRoute(req: RouteRequest): AsyncGenerator<PlanEvent, v
   const legCount = geo.length - 1;
   const names = geo.map((g) => g.name);
 
-  yield step("route", "Calculating road distances and drive times");
+  yield step(
+    "route",
+    req.mode === "local" ? "Preparing local sightseeing" : "Calculating road distances and drive times",
+  );
   const overview: RoutedLeg[] = [];
   const infos: LegInfo[] = [];
-  for (let i = 0; i < legCount; i++) {
+  for (let i = 0; i < (req.mode === "local" ? 0 : legCount); i++) {
     let routed: RoutedLeg;
     try {
       routed = await routeOverview(geo[i], geo[i + 1]);
@@ -110,14 +116,14 @@ export async function* planRoute(req: RouteRequest): AsyncGenerator<PlanEvent, v
     });
   }
 
-  yield step("compare", "Comparing road, train and flight");
-  const options = compareModes(infos, req);
+  const options = req.mode === "local" ? [] : compareModes(infos, req);
+  if (req.mode !== "local") yield step("compare", "Comparing road, train and flight");
 
   const sources = new Set<string>(geo.map((g) => g.id));
   const placeNotes: Record<string, PlaceNote> = {};
   const hotelMap: Record<string, Hotel[]> = {};
   const rooms = roomsFor(req.travellers);
-  const routeLabel = names.join(" → ");
+  const routeLabel = req.mode === "local" ? geo[0].name : names.join(" → ");
   const addSource = (id: string) => {
     sources.add(id);
     return id;
@@ -184,8 +190,6 @@ export async function* planRoute(req: RouteRequest): AsyncGenerator<PlanEvent, v
 
   // ---- Full day-by-day plan --------------------------------------------------
   const mode = req.mode;
-  const modeOption: ModeOption =
-    options.find((o) => o.mode === mode) ?? (options[0] as ModeOption);
   const used = new Set<number>();
   let sightsMissing = false;
 
@@ -249,6 +253,120 @@ export async function* planRoute(req: RouteRequest): AsyncGenerator<PlanEvent, v
     for (const p of picks) used.add(p.pageId);
     return picks;
   };
+
+  if (mode === "local") {
+    const center = geo[0];
+    const pool = await cityPool(center);
+    const dayCount = req.days ?? 2;
+    const days: ItineraryDay[] = [];
+    for (let dayNumber = 1; dayNumber <= dayCount; dayNumber++) {
+      const start = cityStop(
+        `city-start-${dayNumber}`,
+        center,
+        "origin",
+        `Explore ${center.name}`,
+      );
+      const picks = pickCluster(pool, 3, center);
+      if (picks.length === 0) {
+        const warning = sightsMissing
+          ? `Sightseeing data could not be loaded for day ${dayNumber}.`
+          : `No notable places were found nearby for day ${dayNumber}.`;
+        warnings.push(warning);
+        start.warnings = [warning];
+      }
+      const stops = [start, ...picks.map(placeStop)];
+      const points = stops.map((stop) => ({
+        lat: stop.coordinate.latitude,
+        lon: stop.coordinate.longitude,
+      }));
+      let routed: RoutedLeg[] = [];
+      if (points.length > 1) {
+        try {
+          routed = await routeLegs(points);
+          if (routed.length !== points.length - 1) throw new Error("Route leg count mismatch");
+        } catch {
+          routed = points.slice(1).map((point, index) => {
+            const km = haversineKm(points[index], point) * 1.3;
+            return {
+              distanceKm: km,
+              durationMin: (km / 40) * 60 / TRAFFIC_FACTOR,
+              geometry: [points[index], point],
+            };
+          });
+          warnings.push(
+            "Some local legs use straight-line estimates because routing was unavailable.",
+          );
+        }
+      }
+      const legs: Leg[] = routed.map((leg, index) => {
+        const path = leg.geometry.length >= 2 ? decimate(leg.geometry, 80) : [points[index], points[index + 1]];
+        return {
+          from_stop_id: stops[index].id,
+          to_stop_id: stops[index + 1].id,
+          distance_km: Math.round(leg.distanceKm * 10) / 10,
+          travel_minutes: Math.round(leg.durationMin * TRAFFIC_FACTOR),
+          geometry: path.map(toCoordinate),
+          source_id: addSource("osrm:route"),
+        };
+      });
+      days.push({ day_number: dayNumber, stops, legs });
+    }
+    const costs: CostLine[] = [
+      {
+        label: "Local transport (estimate)",
+        amountInr: dayCount * LOCAL_TRANSPORT_INR_PER_DAY,
+        detail: `${dayCount} days × ${fmtInr(LOCAL_TRANSPORT_INR_PER_DAY)} for cabs and autos`,
+      },
+      {
+        label: "Food (estimate)",
+        amountInr: dayCount * req.travellers * FOOD_INR_PER_PERSON_DAY,
+        detail: `${dayCount} days × ${req.travellers} × ${fmtInr(FOOD_INR_PER_PERSON_DAY)}`,
+      },
+    ];
+    const totalInr = costs.reduce((sum, cost) => sum + cost.amountInr, 0);
+    if (req.budgetInr !== null && totalInr > req.budgetInr) {
+      warnings.push(`Estimated total ${fmtInr(totalInr)} is over your ${fmtInr(req.budgetInr)} budget.`);
+    }
+    warnings.push("Local transport and food costs are estimates, not live quotes.");
+    const totalKm = days.flatMap((day) => day.legs).reduce((sum, leg) => sum + leg.distance_km, 0);
+    const travelMinutes = days
+      .flatMap((day) => day.legs)
+      .reduce((sum, leg) => sum + leg.travel_minutes, 0);
+    const maxDay = Math.max(
+      ...days.map((day) => day.legs.reduce((sum, leg) => sum + leg.travel_minutes, 0)),
+    );
+    const itinerary: Itinerary = {
+      id: `route-${Date.now().toString(36)}`,
+      title: `${routeLabel} · ${dayCount}-day city plan`,
+      days,
+      tool_result_ids: [...sources],
+      daily_driving_limit_minutes: Math.max(600, Math.ceil(maxDay / 30) * 30),
+      budget_inr: req.budgetInr ?? totalInr,
+      warnings,
+    };
+    const extras: TripExtras = {
+      mode: "local",
+      routeLabel,
+      distanceKm: Math.round(totalKm),
+      travelMinutes,
+      travelDays: 0,
+      days: dayCount,
+      nights: 0,
+      travellers: req.travellers,
+      costs,
+      totalInr,
+      perPersonInr: Math.round(totalInr / req.travellers),
+      assumptions: assumptionsFor(req, "local"),
+      hotels: {},
+      places: placeNotes,
+      options: [],
+      cityHotels: [],
+    };
+    yield { type: "done", result: { itinerary, extras, nightTowns: [], skipped } };
+    return;
+  }
+
+  const modeOption = options.find((o) => o.mode === mode) ?? (options[0] as ModeOption);
 
   const routePlaces = async (path: LatLon[], count: number): Promise<Place[]> => {
     if (path.length < 2 || count <= 0) return [];
@@ -621,7 +739,12 @@ function sumLegs(option: ModeOption): number {
 function assumptionsFor(req: RouteRequest, mode: RouteRequest["mode"]): string[] {
   const rooms = roomsFor(req.travellers);
   const travel =
-    mode === "road" || mode === null
+    mode === "local"
+      ? [
+          "This plan stays in one city; distances and times between sightseeing stops use OpenStreetMap road routing.",
+          `Local transport is guessed at ₹${LOCAL_TRANSPORT_INR_PER_DAY} per day for cabs and autos.`,
+        ]
+      : mode === "road" || mode === null
       ? [
           "Distances come from OpenStreetMap road routing; drive times are increased by 20% for traffic and breaks.",
           `Driving is limited to about ${req.driveHoursPerDay} hours a day.`,
@@ -635,7 +758,11 @@ function assumptionsFor(req: RouteRequest, mode: RouteRequest["mode"]): string[]
         ];
   return [
     ...travel,
-    `Hotels come from OpenStreetMap near each stop. Room prices are guesses (₹${DEFAULT_ROOM_INR.toLocaleString("en-IN")} by default, or from the star rating).`,
+    ...(mode === "local"
+      ? []
+      : [
+          `Hotels come from OpenStreetMap near each stop. Room prices are guesses (₹${DEFAULT_ROOM_INR.toLocaleString("en-IN")} by default, or from the star rating).`,
+        ]),
     `Food is ₹${FOOD_INR_PER_PERSON_DAY} per person per day. Entry fees are not included.`,
     "Places to visit are notable Wikipedia pages near the route. Opening hours are not checked.",
     `Costs are for ${req.travellers} traveller${req.travellers > 1 ? "s" : ""} (${rooms} room${rooms > 1 ? "s" : ""}). Say “4 people” to change.`,

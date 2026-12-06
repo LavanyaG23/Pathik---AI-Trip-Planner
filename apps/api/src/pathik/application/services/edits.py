@@ -48,7 +48,9 @@ class MoveStop(BaseModel):
 class AddPlace(BaseModel):
     op: Literal["add_place"]
     day: int = Field(ge=1)
-    source_id: str = Field(pattern=r"^wikipedia:\d+$")
+    source_id: str = Field(
+        pattern=r"^(?:wikipedia:\d+|wikidata:Q\d+|osm:(?:node|way|relation)/\d+)$"
+    )
 
 
 class SwapHotel(BaseModel):
@@ -118,7 +120,7 @@ class _Plan:
 
 
 def _removable(stop: dict[str, Any]) -> bool:
-    return str(stop["id"]).startswith("wiki-")
+    return str(stop["id"]).startswith(("wiki-", "place-"))
 
 
 async def apply_operations(
@@ -168,18 +170,28 @@ async def _add_place(plan: _Plan, op: AddPlace, index: int, providers: Providers
     days = plan.itinerary["days"]
     if op.day > len(days):
         raise EditError(index, f"There is no day {op.day}.")
-    stop_id = f"wiki-{op.source_id.split(':')[1]}"
-    if any(s["id"] == stop_id for d in days for s in d["stops"]):
-        raise EditError(index, "That place is already in the plan.")
     target = days[op.day - 1]["stops"]
-    center = LatLon(target[0]["coordinate"]["latitude"], target[0]["coordinate"]["longitude"])
+    anchor = next(
+        (stop for stop in target if stop["kind"] in {"destination", "stay"}),
+        target[0],
+    )
+    center = LatLon(
+        anchor["coordinate"]["latitude"],
+        anchor["coordinate"]["longitude"],
+    )
     try:
-        found = await providers.places.nearby(center)
+        if op.source_id.startswith("wikipedia:"):
+            found = await providers.places.nearby(center)
+        else:
+            found = await providers.sacred_sites.nearby(center)
     except ProviderError as error:
         raise EditError(index, "I couldn't look that place up right now.") from error
-    place = next((p for p in found if f"wikipedia:{p.page_id}" == op.source_id), None)
+    place = next((p for p in found if p.source_key == op.source_id), None)
     if place is None:
         raise EditError(index, "That place is not near this day's stops.")
+    stop_id = place.stop_id
+    if any(s["id"] == stop_id for d in days for s in d["stops"]):
+        raise EditError(index, "That place is already in the plan.")
     stop: dict[str, Any] = {
         "id": stop_id,
         "name": place.title,
@@ -199,7 +211,7 @@ async def _add_place(plan: _Plan, op: AddPlace, index: int, providers: Providers
     target.insert(max(1, last), stop)
     plan.dirty.add(stop_id)
     plan.extras["places"][stop_id] = {
-        "description": place.description or "Notable place (from Wikipedia)",
+        "description": place.description or "Notable place",
         "url": place.url,
     }
     ids = plan.itinerary["tool_result_ids"]

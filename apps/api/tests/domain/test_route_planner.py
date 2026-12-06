@@ -5,11 +5,13 @@ from fake_providers import (
     FakePlaces,
     FakeProviders,
     FakeRouter,
+    FakeSacredSites,
 )
 from pathik.application.route_planner import DoneEvent, PlanningError, StepEvent, plan_route
+from pathik.domain.geo import LatLon
 from pathik.domain.itinerary import Itinerary, StopType
 from pathik.domain.route_request import RouteRequest, parse_route_request
-from pathik.domain.trip import RoutePlan
+from pathik.domain.trip import GeoPlace, Place, RoutePlan
 
 
 def request(text: str, previous: RouteRequest | None = None) -> RouteRequest:
@@ -109,6 +111,41 @@ async def test_train_trip_uses_estimated_legs_and_city_hotels() -> None:
     assert plan.extras.nights == 5
 
 
+async def test_city_only_trip_builds_local_sightseeing_days_without_hotels() -> None:
+    center = GeoPlace("nominatim:hyderabad", "Hyderabad", 17.385, 78.4867, "Telangana")
+    providers = FakeProviders(geocoder=FakeGeocoder(named_places={"hyderabad": center}))
+    providers.places.items.extend(
+        FakePlaces._place(
+            9000 + index,
+            f"Hyderabad Sight {index}",
+            LatLon(center.lat + index * 0.005, center.lon + index * 0.005),
+            "sight",
+            10 - index,
+        )
+        for index in range(1, 7)
+    )
+    req = request("plan 2 days trip to explore city Hyderabad")
+    steps, plan = await run(req, providers)
+
+    assert steps == ["geocode", "route", "places", "legs"]
+    assert plan.extras.mode == "local"
+    assert plan.extras.route_label == "Hyderabad"
+    assert plan.extras.options == []
+    assert plan.extras.days == 2 and plan.extras.nights == 0
+    assert plan.extras.costs[0].label == "Local transport (estimate)"
+    assert all(stop.kind != StopType.STAY for day in plan.itinerary.days for stop in day.stops)
+    assert all(
+        stop.source_id in plan.itinerary.tool_result_ids
+        for day in plan.itinerary.days
+        for stop in day.stops
+    )
+    assert all(
+        any(stop.kind == StopType.SIGHT for stop in day.stops) for day in plan.itinerary.days
+    )
+    assert plan.extras.distance_km > 0
+    assert plan.extras.travel_minutes > 0
+
+
 async def test_round_trip_ends_at_the_origin() -> None:
     req = request("trip from Raipur to Varanasi and back by flight for 5 days")
     _, plan = await run(req, FakeProviders())
@@ -177,6 +214,139 @@ async def test_more_or_fewer_places_changes_how_many_sights_are_picked() -> None
         _, plan = await run(base.model_copy(update={"extra_places": extra}), FakeProviders())
         count[label] = len(plan.extras.places)
     assert count["fewer"] < count["normal"] < count["more"]
+
+
+async def test_verified_sacred_sites_are_added_to_destination_days() -> None:
+    site = Place(
+        page_id=123456,
+        title="Kashi Vishwanath Temple",
+        description="Jyotirlinga; Hindu temple",
+        lat=25.3109,
+        lon=83.0109,
+        kind=StopType.TEMPLE,
+        score=12,
+        url="https://www.wikidata.org/wiki/Q123456",
+        source_id="wikidata:Q123456",
+        wikidata_id="Q123456",
+    )
+    providers = FakeProviders(sacred_sites=FakeSacredSites([site]))
+    _, plan = await run(request("from Raipur to Varanasi by train for 3 days"), providers)
+
+    stop = next(
+        stop
+        for day in plan.itinerary.days
+        for stop in day.stops
+        if stop.source_id == "wikidata:Q123456"
+    )
+    assert stop.kind == StopType.TEMPLE
+    assert stop.name == "Kashi Vishwanath Temple"
+    assert stop.source_id in plan.itinerary.tool_result_ids
+    assert plan.extras.places[stop.id].description.startswith("Jyotirlinga")
+
+
+async def test_named_must_visit_site_is_routed_and_marked_as_a_temple() -> None:
+    providers = FakeProviders(
+        geocoder=FakeGeocoder(
+            named_places={
+                "udaipur": GeoPlace("nominatim:udaipur", "Udaipur", 24.5854, 73.7125, "Rajasthan")
+            }
+        )
+    )
+    _, plan = await run(
+        request(
+            "from Jaipur to Udaipur by train for 3 days; include sacred sites like Khatu Shyam"
+        ),
+        providers,
+    )
+
+    stop = next(
+        stop
+        for day in plan.itinerary.days
+        for stop in day.stops
+        if stop.source_id == "nominatim:temple1"
+    )
+    assert stop.kind == StopType.TEMPLE
+    assert stop.name == "Khatu Shyam Ji Temple"
+    assert "Khatu Shyam Ji Temple" in plan.extras.route_label
+    assert stop.source_id in plan.itinerary.tool_result_ids
+    assert "Khatu Shyam, Rajasthan, India" in providers.geocoder.queries
+
+
+async def test_named_site_resolved_outside_the_trip_region_is_excluded() -> None:
+    wrong_region = Place(
+        page_id=765433,
+        title="Gorakhnath Math",
+        description="Hindu temple",
+        lat=26.7739,
+        lon=83.3578,
+        kind=StopType.TEMPLE,
+        score=12,
+        url="https://www.wikidata.org/wiki/Q765433",
+        source_id="wikidata:Q765433",
+        wikidata_id="Q765433",
+    )
+    geocoder = FakeGeocoder(
+        named_places={
+            "udaipur": GeoPlace("nominatim:udaipur", "Udaipur", 24.5854, 73.7125, "Rajasthan"),
+            "khatu shyam, rajasthan, india": GeoPlace(
+                "nominatim:wrong-temple", "Khatu Shyam", 26.7794, 83.3614, "Uttar Pradesh"
+            ),
+        }
+    )
+    _, plan = await run(
+        request(
+            "from Jaipur to Udaipur by train for 3 days; include sacred sites like Khatu Shyam"
+        ),
+        FakeProviders(
+            geocoder=geocoder,
+            sacred_sites=FakeSacredSites([wrong_region]),
+        ),
+    )
+
+    assert not any(
+        stop.source_id == "nominatim:wrong-temple" or stop.source_id == "wikidata:Q765433"
+        for day in plan.itinerary.days
+        for stop in day.stops
+    )
+    assert any(
+        "could not be verified in Rajasthan" in warning for warning in plan.itinerary.warnings
+    )
+
+
+async def test_sacred_interest_loads_region_results_near_the_route() -> None:
+    site = Place(
+        page_id=765432,
+        title="Delhi Sacred Shrine",
+        description="Hindu temple",
+        lat=28.62,
+        lon=77.21,
+        kind=StopType.TEMPLE,
+        score=12,
+        url="https://www.wikidata.org/wiki/Q765432",
+        source_id="wikidata:Q765432",
+        wikidata_id="Q765432",
+    )
+    sacred_sites = FakeSacredSites(regions={"Delhi": [site]})
+    _, plan = await run(
+        request("from Jaipur to Delhi by train for 3 days; include sacred sites"),
+        FakeProviders(sacred_sites=sacred_sites),
+    )
+
+    assert "Delhi" in sacred_sites.region_queries
+    assert any(
+        stop.source_id == "wikidata:Q765432" for day in plan.itinerary.days for stop in day.stops
+    )
+    assert any("cannot guarantee every temple" in warning for warning in plan.itinerary.warnings)
+
+
+async def test_sacred_site_provider_outage_is_reported_in_the_plan() -> None:
+    providers = FakeProviders(sacred_sites=FakeSacredSites(fail=True))
+    _, plan = await run(request("from Raipur to Varanasi by train for 3 days"), providers)
+
+    assert any(
+        "temple and pilgrimage-site data could not be loaded" in warning
+        for warning in plan.itinerary.warnings
+    )
 
 
 async def test_budget_overrun_is_flagged() -> None:

@@ -1,5 +1,5 @@
 import pytest
-from fake_llm import FakeLlm
+from fake_llm import FakeLlm, ScriptedAction
 from pathik.application.language import (
     ExpenseItemOut,
     ExpensesOut,
@@ -10,6 +10,7 @@ from pathik.application.language import (
     narrate,
     narration_is_grounded,
     requirements_from_language,
+    select_chat_action,
 )
 from pathik.application.llm import Llm, LlmBudgetExhausted, LlmUsage, bind_usage
 from pathik.domain.expense_intent import detect_expense_intent
@@ -94,6 +95,34 @@ async def test_intent_uses_rules_first_and_the_model_only_when_unsure() -> None:
     assert await classify_intent("plan a trip", Llm(None)) == "plan_trip"
 
 
+async def test_chat_action_is_selected_as_an_allowlisted_tool() -> None:
+    llm, fake = llm_with({IntentOut: lambda _: IntentOut(intent="log_expense", confidence=1)})
+    selected = await select_chat_action("Please take me to Jaipur", llm, has_active_trip=False)
+    assert selected is not None and selected.intent == "log_expense"
+    assert fake.calls[0][0] == "action_router"
+    assert "An active trip exists: no" in fake.calls[0][1]
+
+    assert await select_chat_action("hello", Llm(None), has_active_trip=False) is None
+
+
+async def test_chat_action_can_answer_a_stable_question_directly() -> None:
+    llm, _ = llm_with(
+        {
+            ScriptedAction: lambda _: ScriptedAction(
+                intent="answer", answer="Paris is the capital of France."
+            )
+        }
+    )
+
+    selected = await select_chat_action(
+        "What is the capital of France?", llm, has_active_trip=False
+    )
+
+    assert selected is not None
+    assert selected.intent == "answer"
+    assert selected.answer == "Paris is the capital of France."
+
+
 async def test_model_extracted_expenses_must_quote_the_users_amount() -> None:
     text = "shelled out 1,200 on pottery"
     llm, _ = llm_with(
@@ -120,7 +149,7 @@ async def test_model_calls_are_budgeted_per_run() -> None:
     bind_usage(usage)
     await classify_intent("mumble", llm)
     assert (usage.calls, usage.input_tokens, usage.output_tokens) == (1, 100, 20)
-    assert usage.prompt_versions == {"intent": "v1"}
+    assert usage.prompt_versions == {"intent": "v2"}
     # The second call is refused, and the caller falls back instead of failing.
     assert await classify_intent("mumble again", llm) == "other"
     with pytest.raises(LlmBudgetExhausted):

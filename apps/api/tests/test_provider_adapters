@@ -293,6 +293,18 @@ async def test_wikipedia_keeps_sights_and_sends_identification() -> None:
                     "description": "Hindu temple",
                     "coordinates": [{"lat": 22.85, "lon": 82.45}],
                 },
+                "5": {
+                    "pageid": 5,
+                    "title": "Buddhist Temple",
+                    "description": "Buddhist temple and monastery",
+                    "coordinates": [{"lat": 22.86, "lon": 82.46}],
+                },
+                "6": {
+                    "pageid": 6,
+                    "title": "Unverified Temple",
+                    "description": "Religious building",
+                    "coordinates": [{"lat": 22.87, "lon": 82.47}],
+                },
             }
         }
     }

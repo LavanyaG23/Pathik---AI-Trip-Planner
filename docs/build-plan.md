@@ -113,8 +113,10 @@ P3, done:
   structured output, one retry with the validation error, a cached system prompt, per-run call budget, usage on the
   run, and prompt versions and models recorded in `artifact.provenance`. Prompts live in `pathik/prompts/<name>/vN.md`
   (`intent`, `parse_request`, `narrate`, `extract_expenses`).
-- Rules first, model second: the model classifies intent and parses requirements only when the rules did not
-  understand; `narrate` may reword the template reply but is rejected (template used) if it introduces any number.
+- LLM-first action routing: every free-text message is sent to the allow-listed action selector when the
+  model is enabled; stable questions may be answered directly, while data-dependent requests select an
+  application action. Deterministic route parsing remains the fallback if the model is disabled or fails.
+  `narrate` may reword the template reply but is rejected (template used) if it introduces any number.
   Everything works with the model disabled (`LLM_ENABLED=false` or no `ANTHROPIC_API_KEY`).
 - Tests use a scripted fake model. **The live Anthropic adapter has not been exercised**; set `ANTHROPIC_API_KEY`
   (and, if needed, `MODEL_FAST` and `MODEL_PLANNER`) to try it.
@@ -338,7 +340,7 @@ Do these during P1 and P2, in order. Each step leaves the app working.
 | Ratings or events data not licensable for display | Guide lacks live sections | Curated lists without ratings as the fallback; provider choice decided before stage C |
 | Hotel prices unavailable | Cost totals are rough | `price_is_guess` flag, visible assumptions, user hotel budget preference |
 | Wikipedia favours famous places | Plans miss local gems | Add OpenTripMap or curated lists; let the user pick stops (P4) |
-| LLM cost or latency grows | Slow or expensive runs | Rules first, fast model, caching, budgets, incremental re-planning, measured cost per run |
+| LLM cost or latency grows | Slow or expensive runs | Fast model, prompt and provider-result caching, budgets, incremental re-planning, measured cost per run |
 | Prompt injection through tool text | Wrong stops or leaked behaviour | Delimited, truncated tool text; id-only ranking; number check; no write tools for the model; injection eval cases |
 | SSE is cut by an intermediary | Lost progress | Persisted events, `Last-Event-ID` resume, keep-alives, polling fallback via `GET .../runs/{id}` |
 | Large artifacts slow the UI | Heavy payloads | gzip, ETags, fetch on demand, option to move geometry to a side table |

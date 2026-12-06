@@ -177,6 +177,8 @@ export function MessageView({
                   ? "Map & itinerary"
                   : artifact.extras.mode === null
                     ? "Map, options & hotels"
+                    : artifact.extras.mode === "local"
+                      ? "Map, costs & local plan"
                     : "Map, costs & hotels"}
               </small>
             </span>

@@ -1,14 +1,26 @@
-"""The language-model port. Nodes use it for language only; it never supplies facts."""
+"""The language-model port for routing, structured language tasks, and direct general answers."""
 
 import contextvars
 from dataclasses import dataclass, field
-from typing import Protocol, TypeVar
+from typing import Any, Protocol, TypeVar
 
 from pydantic import BaseModel
 
 from pathik.core.tracing import get_tracer
 
 T = TypeVar("T", bound=BaseModel)
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    input_schema: type[BaseModel]
+
+
+class LlmToolCall(BaseModel):
+    name: str
+    arguments: dict[str, Any]
 
 
 class LlmError(Exception):
@@ -38,6 +50,12 @@ class LlmBackend(Protocol):
         self, prompt: Prompt, user: str, schema: type[T], *, role: str
     ) -> LlmResult[T]:
         """One structured answer. One retry with the validation error is the backend's job."""
+        ...
+
+    async def select_tool(
+        self, prompt: Prompt, user: str, tools: tuple[ToolSpec, ...], *, role: str
+    ) -> LlmResult[LlmToolCall]:
+        """Return one tool call chosen from the supplied allow-list."""
         ...
 
 
@@ -110,3 +128,53 @@ class Llm:
             usage.output_tokens += result.output_tokens
             usage.prompt_versions[prompt.name] = prompt.version
         return result.value
+
+    async def select_tool(
+        self, prompt: Prompt, user: str, tools: tuple[ToolSpec, ...], *, role: str = "fast"
+    ) -> LlmToolCall:
+        if self._backend is None:
+            raise LlmError("the language model is disabled")
+        if not tools or any(not tool.name for tool in tools):
+            raise ValueError("tool names must be non-empty and unique")
+        if len({tool.name for tool in tools}) != len(tools):
+            raise ValueError("tool names must be non-empty and unique")
+        usage = _usage.get()
+        if usage is not None and usage.calls >= self._max_calls:
+            raise LlmBudgetExhausted("this run has used its model calls")
+        try:
+            with get_tracer().start_as_current_span(
+                "llm.select_tool",
+                attributes={
+                    "gen_ai.system": "anthropic",
+                    "pathik.prompt": prompt.name,
+                    "pathik.prompt_version": prompt.version,
+                    "pathik.llm_role": role,
+                    "pathik.tool_count": len(tools),
+                },
+            ) as span:
+                result = await self._backend.select_tool(prompt, user, tools, role=role)
+                span.set_attribute("gen_ai.usage.input_tokens", result.input_tokens)
+                span.set_attribute("gen_ai.usage.output_tokens", result.output_tokens)
+        except LlmError:
+            raise
+        except Exception as error:
+            raise LlmError(f"{type(error).__name__}: {error}") from error
+
+        selected = next((tool for tool in tools if tool.name == result.value.name), None)
+        if selected is None:
+            raise LlmError("the model selected a tool that is not available")
+        try:
+            arguments = selected.input_schema.model_validate(result.value.arguments)
+        except Exception as error:
+            raise LlmError("the model returned invalid tool arguments") from error
+
+        call = LlmToolCall(
+            name=selected.name,
+            arguments=arguments.model_dump(mode="json"),
+        )
+        if usage is not None:
+            usage.calls += 1
+            usage.input_tokens += result.input_tokens
+            usage.output_tokens += result.output_tokens
+            usage.prompt_versions[prompt.name] = prompt.version
+        return call

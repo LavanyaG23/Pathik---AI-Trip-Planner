@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 
 from pathik.domain.geo import LatLon
 from pathik.domain.itinerary import Itinerary, StopType
-from pathik.domain.route_request import TravelMode
+from pathik.domain.route_request import TravelMode, TripMode
 
 
 @dataclass(frozen=True)
@@ -16,11 +16,12 @@ class GeoPlace:
     name: str
     lat: float
     lon: float
+    region: str | None = None
 
 
 @dataclass(frozen=True)
 class Place:
-    """A notable place near a point, with the id of the page that vouches for it."""
+    """A notable place with a stable source identifier and provider URL."""
 
     page_id: int
     title: str
@@ -30,6 +31,19 @@ class Place:
     kind: StopType
     score: int
     url: str
+    source_id: str | None = None
+    wikidata_id: str | None = None
+
+    @property
+    def source_key(self) -> str:
+        return self.source_id or f"wikipedia:{self.page_id}"
+
+    @property
+    def stop_id(self) -> str:
+        if self.source_key.startswith("wikipedia:"):
+            return f"wiki-{self.page_id}"
+        safe_id = self.source_key.replace(":", "-").replace("/", "-")
+        return f"place-{safe_id}"
 
 
 @dataclass(frozen=True)
@@ -109,7 +123,7 @@ class CityHotels(BaseModel):
 class TripExtras(BaseModel):
     """Plan details that do not fit the strict itinerary schema."""
 
-    mode: TravelMode | None
+    mode: TripMode | None
     route_label: str
     distance_km: int
     travel_minutes: int

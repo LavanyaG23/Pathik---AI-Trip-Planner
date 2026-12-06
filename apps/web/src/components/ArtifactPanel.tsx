@@ -195,7 +195,8 @@ function TripContent({
     [itinerary],
   );
   const limit = itinerary.daily_driving_limit_minutes;
-  const single = activeDay === 0 || extras?.mode === null ? null : visible[0];
+  const single =
+    activeDay === 0 || extras?.mode === null || extras?.mode === "local" ? null : visible[0];
   const driveMinutes = single ? single.legs.reduce((sum, leg) => sum + leg.travel_minutes, 0) : 0;
 
   const selectStop = (id: string) => {
@@ -249,11 +250,17 @@ function TripContent({
           <div className="stats four">
             <div>
               <strong>{extras.distanceKm} km</strong>
-              <span>route distance</span>
+              <span>{extras.mode === "local" ? "local route" : "route distance"}</span>
             </div>
             <div>
               <strong>{formatDuration(extras.travelMinutes)}</strong>
-              <span>{extras.mode === "road" ? "driving" : "travelling"}</span>
+              <span>
+                {extras.mode === "local"
+                  ? "local travel"
+                  : extras.mode === "road"
+                    ? "driving"
+                    : "travelling"}
+              </span>
             </div>
             <div>
               <strong>

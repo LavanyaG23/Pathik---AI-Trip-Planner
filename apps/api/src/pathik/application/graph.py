@@ -1,9 +1,9 @@
 """The conversation graph (LangGraph). One run of a user message flows through it.
 
-Nodes are thin: rules first, a language model only where the rules did not understand, and the
-deterministic planner, expense and guide code do the real work. Nodes talk to the outside world
-through ``emit`` (progress for the SSE stream) and return only JSON-serialisable state, so a run
-can be checkpointed at an interrupt and resumed, even after a restart.
+When enabled, the language model selects an allow-listed chat action; rules provide the routing
+fallback, and deterministic planner, expense and guide code do the work. Nodes talk to the outside
+world through ``emit`` (progress for the SSE stream) and return only JSON-serialisable state, so a
+run can be checkpointed at an interrupt and resumed, even after a restart.
 """
 
 from dataclasses import dataclass
@@ -29,11 +29,14 @@ from pathik.application.dto import (
 from pathik.application.language import (
     classify_intent,
     expenses_from_language,
+    is_sacred_site_question,
     narrate,
     requirements_from_language,
+    sacred_site_region,
+    select_chat_action,
 )
 from pathik.application.llm import Llm
-from pathik.application.ports import Providers
+from pathik.application.ports import ProviderError, Providers
 from pathik.application.replies import HELP, options_text, plan_text
 from pathik.application.route_planner import DoneEvent, PlanningError, StepEvent, plan_route
 from pathik.application.services.artifacts import store_plan
@@ -48,6 +51,7 @@ from pathik.domain.guides import find_guide, guide_summary_text, guides_in_text
 from pathik.domain.route_request import (
     RouteDefaults,
     RouteRequest,
+    is_city_correction,
     parse_route_request,
 )
 
@@ -247,6 +251,57 @@ def build_graph(
                 **base, intent="plan_trip", request=request.model_dump(mode="json"), edited=True
             )
 
+        selected_action = await select_chat_action(text, llm, has_active_trip=previous is not None)
+        if selected_action is not None:
+            if previous is not None and is_city_correction(text):
+                corrected = parse_route_request(text, previous, defaults)
+                if corrected is not None and corrected.mode == "local":
+                    return State(
+                        **base,
+                        intent="plan_trip",
+                        request=corrected.model_dump(mode="json"),
+                        edited=True,
+                    )
+            if selected_action.intent == "answer":
+                if selected_action.answer is None:
+                    raise ValueError("the answer action did not include answer text")
+                return State(**base, intent="answer", reply=selected_action.answer)
+            if selected_action.intent != "plan_trip":
+                return State(**base, intent=selected_action.intent)
+            parsed = parse_route_request(text, previous, defaults)
+            if parsed is None:
+                return State(**base, intent=selected_action.intent)
+            edited = previous is not None and parsed.waypoints == previous.waypoints
+            return State(
+                **base,
+                intent=selected_action.intent,
+                request=parsed.model_dump(mode="json"),
+                edited=edited,
+            )
+
+        scoped_request = parse_route_request(text, previous, defaults)
+        if (
+            previous is not None
+            and scoped_request is not None
+            and scoped_request.region_scope is not None
+            and scoped_request.region_scope != previous.region_scope
+        ):
+            return State(
+                **base,
+                intent="plan_trip",
+                request=scoped_request.model_dump(mode="json"),
+                edited=True,
+            )
+
+        if scoped_request is not None and scoped_request.mode == "local":
+            edited = previous is not None and scoped_request.waypoints == previous.waypoints
+            return State(
+                **base,
+                intent="plan_trip",
+                request=scoped_request.model_dump(mode="json"),
+                edited=edited,
+            )
+
         if detect_expense_intent(text) is not None:
             return State(**base, intent="log_expense")
         parsed = parse_route_request(text, previous, defaults)
@@ -261,6 +316,8 @@ def build_graph(
     def after_intake(state: State) -> str:
         if state["intent"] == "plan_trip":
             return "plan_trip" if state.get("request") else "parse_request"
+        if state["intent"] == "answer":
+            return "answer"
         return {"log_expense": "expense", "guide_question": "guide"}.get(state["intent"], "other")
 
     async def parse_request(state: State) -> State:
@@ -393,7 +450,48 @@ def build_graph(
     async def guide(state: State) -> State:
         found = guides_in_text(state["text"])
         guide_found = found[0] if found else None
-        if guide_found is None and state.get("previous"):
+        if is_sacred_site_question(state["text"]):
+            region = sacred_site_region(state["text"])
+            if region is None and guide_found is not None:
+                region = guide_found.city
+            if region is None and state.get("previous"):
+                for place in reversed((state.get("previous") or {}).get("waypoints", [])):
+                    guide_found = find_guide(place)
+                    if guide_found:
+                        region = guide_found.city
+                        break
+            if region is None:
+                return State(
+                    reply="Which city or region should I search for temples and pilgrimage sites?"
+                )
+            emit("step", id="sacred_sites", label=f"Searching sacred sites in {region}")
+            try:
+                sites = await deps.providers.sacred_sites.in_region(region)
+            except ProviderError as error:
+                log.warning("sacred_site_search_failed", region=region, reason=str(error))
+                return State(
+                    reply=f"I couldn't load sacred-site listings for {region} right now. "
+                    "Please try again shortly."
+                )
+            if not sites:
+                return State(
+                    reply=f"I couldn't find sacred-site listings for {region} in OpenStreetMap "
+                    "or Wikidata. Coverage varies, so try a city or district name."
+                )
+            lines = [
+                f"• {site.title} — {site.description}. Source: {site.url}" for site in sites[:10]
+            ]
+            total = f"{len(sites)} matches"
+            if len(sites) > 10:
+                total += "; showing 10"
+            return State(
+                reply=f"Sacred-site listings I found in {region} ({total}):\n" + "\n".join(lines)
+            )
+        if (
+            guide_found is None
+            and state.get("previous")
+            and sacred_site_region(state["text"]) is None
+        ):
             for place in reversed((state.get("previous") or {}).get("waypoints", [])):
                 guide_found = find_guide(place)
                 if guide_found:
@@ -440,6 +538,7 @@ def build_graph(
         after_intake,
         {
             "plan_trip": "plan_trip",
+            "answer": "respond",
             "parse_request": "parse_request",
             "expense": "expense",
             "guide": "guide",

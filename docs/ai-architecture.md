@@ -6,15 +6,16 @@ described in [backend-architecture.md](backend-architecture.md).
 
 ## 1. Principles
 
-1. **Code decides facts, the model handles language.** Coordinates, distances, durations, prices, day
-   splits and validation come from tools and the domain model. The LLM classifies, extracts, asks,
-   ranks candidates the tools already returned, and narrates.
+1. **The model selects capabilities; code decides facts.** The LLM chooses an allow-listed
+   application action for each chat message. Coordinates, distances, durations, prices, day splits
+   and validation come from providers and the domain model, not model output.
 2. **Everything is grounded.** A stop or leg can only exist if it cites a `source_id` from a tool result.
    The `Itinerary` validator enforces this regardless of what any prompt says.
 3. **The product works without the model.** A rule-based parser and a template narrator are the fallback
    (the browser prototype already does this).
-4. **Rules first, model when needed.** A request the rules fully understand ("from Raipur to Varanasi by
-   road for 7 days") needs no LLM call. This keeps latency and cost low.
+4. **Model-directed, rules-backed.** When enabled, the model selects the chat action using tool
+   calling. If it is unavailable or fails, rules route the message. Requirement parsing still uses
+   deterministic parsing first and structured model extraction when needed.
 5. **Bounded by design.** Every run has hard caps on LLM calls, tokens, tool calls, replans and
    clarification rounds.
 6. **Estimates are labelled.** Anything the tools could not confirm is flagged `verified: false` or
@@ -24,7 +25,8 @@ described in [backend-architecture.md](backend-architecture.md).
 
 | User does | Model involvement | Everything else |
 | --- | --- | --- |
-| "Plan a trip from Raipur to Varanasi by road for 7 days…" | Optional: extract requirements; write the summary | Geocode, route, night stops, hotels, places, day routing, costs, validation |
+| Sends any chat message | Selects one allow-listed action tool: `plan_trip`, `log_expense`, `guide_question`, or `other` | The graph dispatches that action to the existing service and applies its validation |
+| "Plan a trip from Raipur to Varanasi by road for 7 days…" | Selects `plan_trip`; may extract requirements and write the summary | Geocode, route, night stops, hotels, places, day routing, costs, validation |
 | "Plan my trip from Raipur to Jaipur and back to Delhi" (no mode) | Optional: extract requirements; write the comparison summary | Route each leg; road, train and flight estimates; hotels per city |
 | Taps "Plan by train" | None (structured `select_mode` action) | Re-plan with the chosen mode |
 | "mileage 18, petrol 105, 4 people" | Optional: extract the changes | Recompute costs only (no re-routing) |
@@ -41,7 +43,7 @@ interrupts survive restarts and follow-up messages continue from saved state.
 
 ```mermaid
 flowchart TD
-  start([message]) --> intake{intake<br/>intent}
+  start([message]) --> intake{intake<br/>action tool}
   intake -->|plan or edit| parse[parse_request]
   intake -->|expense| expense[[expense subgraph]]
   intake -->|guide| cityguide[city_guide]
@@ -79,7 +81,7 @@ flowchart TD
 
 | Node | Kind | Does | On failure |
 | --- | --- | --- | --- |
-| `intake` | rules, then fast LLM | Classifies the message: `plan_trip`, `edit_trip`, `log_expense`, `show_expenses`, `undo_expense`, `guide_question`, `question`, `other` | Falls back to the rule classifier |
+| `intake` | fast LLM tool selection, rules fallback | Answers stable general-knowledge questions directly or selects one allow-listed action (`answer`, `plan_trip`, `log_expense`, `guide_question`, `other`); structured UI actions bypass classification | Falls back to rule routing if the model is disabled or fails; selected names and arguments are validated against their schemas |
 | `parse_request` | rules, then fast LLM | Produces a `RequirementsPatch` merged into the current `Requirements` and user `Preferences` | Rule parser; unknown fields keep defaults and are listed as assumptions |
 | `clarify` | interrupt | Asks for missing essentials (origin or destination, ambiguous names). At most 2 rounds | After 2 rounds, proceeds with what is known or stops with a message |
 | `geocode` | tool | Resolves each waypoint to a `GeoPlace` with a `source_id` | An unknown first or second place triggers `clarify`; later ones are skipped with a warning |
@@ -173,9 +175,12 @@ later.
 | `festival_dates` | `festival_id`, `year` | `{ date_start, date_end, source_id }` | `FestivalCalendar` | 30 d | 5 s |
 | `log_expense` | `items[]` | `ExpenseSummary` | repository | none | 2 s |
 
-The graph's nodes call these directly. **Only the question-answering node exposes tools to the model**
-(`get_trip_summary`, `weather_outlook`), read-only and allow-listed per node. The model never receives
-write tools or provider tools.
+The inventory above describes the provider-tool contract the planner is designed around. In the
+current implementation, the planner calls providers through ports; these provider operations are
+not yet exposed for the model to sequence individually. The intake node exposes high-level,
+allow-listed action tools; `answer` has a bounded response schema, while the other actions let the
+existing service interpret the original message and perform authorized work. The model does not
+receive direct database or provider access.
 
 ## 5. Prompts, structured output and model routing
 
@@ -187,6 +192,7 @@ giant prompt). Each is loaded by name and version, and the version is recorded i
 
 | Prompt | Role | Input | Output (Pydantic, strict) |
 | --- | --- | --- | --- |
+| `action_router` | fast | Message and whether an active trip exists | One call from the allow-listed chat action tools |
 | `intent` | fast | Last message, whether a trip exists, last assistant action | `{ intent, confidence }` |
 | `parse_request` | fast | Message, current requirements, preferences | `RequirementsPatch` |
 | `clarify` | fast | Missing fields and ambiguous names | `ClarifyForm { questions[] }` (schema-bounded) |
@@ -218,11 +224,14 @@ nodes use the **fast** role. The **planner** role is reserved for open-ended ans
 judges quality in evals so the generator does not grade itself. The model binding lives in
 `adapters/llm_anthropic.py` and is used only inside nodes.
 
-### 5.4 Rules-first routing
+### 5.4 Model-directed action routing
 
-`intake` and `parse_request` run the rule parser first. If it consumed the whole message with high
-confidence, the LLM is skipped. Otherwise the LLM is called with the rule result as a hint. Confidence is
-the share of the message explained by the rules plus the presence of the required fields.
+When enabled, `intake` asks the model to call exactly one allow-listed tool. It may return a concise
+direct answer for stable general knowledge; requests needing current, provider-backed, trip, or
+expense data route to the corresponding application workflow. Structured UI actions bypass this
+chat router. If selection is unavailable or fails, intake falls back to deterministic parsing and
+rule-based intent classification. Provider operations remain sequenced by the application, not
+chosen individually by the model.
 
 ## 6. Streaming and interrupts
 
@@ -290,9 +299,9 @@ Interrupts are reserved for clarification, an optional "pick stops along the way
 | Clarification rounds | 2 | Proceed with known data |
 | Monthly tokens per user | configured | `402 budget_exhausted` with a plain message |
 
-Cost levers: rules first, the fast model, prompt caching, cached tool results, incremental re-planning, and
-no LLM at all for structured actions. Per-run token and tool counts are stored in `runs.usage`, so the
-real cost per plan is measured rather than assumed.
+Cost levers: the fast model, prompt caching, cached tool results, incremental re-planning, and no
+LLM for structured UI actions. Per-run token and tool counts are stored in `runs.usage`, so the real
+cost per plan is measured rather than assumed.
 
 ## 9. Evaluation
 

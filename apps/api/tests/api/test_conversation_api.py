@@ -5,17 +5,28 @@ from typing import Any
 
 import pytest
 from conftest import auth
-from fake_llm import FakeLlm
-from fake_providers import FakeProviders
+from fake_llm import FakeLlm, ScriptedAction
+from fake_providers import FakeGeocoder, FakePlaces, FakeProviders, FakeSacredSites
 from fastapi.testclient import TestClient
 from pathik.api.main import create_app
 from pathik.application.language import IntentOut, NarrationOut
+from pathik.domain.geo import LatLon
+from pathik.domain.itinerary import StopType
 from pathik.domain.route_request import RequirementsPatch
+from pathik.domain.trip import GeoPlace, Place
 from test_runs_api import make_settings, new_chat, read_events, send, wait_for
 
 
-def app_with(tmp_path: Path, llm: FakeLlm | None = None, **settings: Any) -> TestClient:
-    return TestClient(create_app(make_settings(tmp_path, **settings), FakeProviders(), llm))
+def app_with(
+    tmp_path: Path,
+    llm: FakeLlm | None = None,
+    *,
+    providers: FakeProviders | None = None,
+    **settings: Any,
+) -> TestClient:
+    return TestClient(
+        create_app(make_settings(tmp_path, **settings), providers or FakeProviders(), llm)
+    )
 
 
 def signed_in(api: TestClient) -> dict[str, str]:
@@ -104,6 +115,70 @@ def test_a_paused_run_survives_a_restart(tmp_path: Path) -> None:
         assert last_reply(api, headers, chat_id)["artifact"]["mode"] == "train"
 
 
+def test_city_only_request_uses_llm_action_before_local_planning(tmp_path: Path) -> None:
+    center = GeoPlace("nominatim:hyderabad", "Hyderabad", 17.385, 78.4867, "Telangana")
+    providers = FakeProviders(
+        geocoder=FakeGeocoder(named_places={"hyderabad": center}),
+        places=FakePlaces(),
+    )
+    providers.places.items.extend(
+        FakePlaces._place(
+            9100 + index,
+            f"Hyderabad Sight {index}",
+            LatLon(center.lat + index * 0.005, center.lon + index * 0.005),
+            "sight",
+            10 - index,
+        )
+        for index in range(1, 7)
+    )
+    llm = FakeLlm({IntentOut: lambda _: IntentOut(intent="plan_trip", confidence=1.0)})
+    with app_with(tmp_path, llm, providers=providers) as api:
+        headers = signed_in(api)
+        chat_id = new_chat(api, headers)
+        started = send(api, headers, chat_id, "plan 2 days trip to explore city Hyderabad")
+        run = wait_for(api, headers, chat_id, started["run_id"])
+
+        assert run["status"] == "completed"
+        artifact = last_reply(api, headers, chat_id)["artifact"]
+        assert artifact["mode"] == "local"
+        assert artifact["days"] == 2
+        assert artifact["stops"] > 2
+        assert "starting point and a destination" not in last_reply(api, headers, chat_id)["text"]
+        assert llm.calls[0][0] == "action_router"
+
+
+def test_explicit_city_correction_replans_even_if_llm_selects_other(tmp_path: Path) -> None:
+    cities = {
+        "bengaluru": GeoPlace("nominatim:bengaluru", "Bengaluru", 12.9716, 77.5946, "Karnataka"),
+        "hyderabad": GeoPlace("nominatim:hyderabad", "Hyderabad", 17.385, 78.4867, "Telangana"),
+    }
+
+    def select_action(user: str) -> IntentOut:
+        intent = "other" if "asked about hyderabad" in user.casefold() else "plan_trip"
+        return IntentOut(intent=intent, confidence=1.0)
+
+    providers = FakeProviders(geocoder=FakeGeocoder(named_places=cities))
+    llm = FakeLlm({IntentOut: select_action})
+    with app_with(tmp_path, llm, providers=providers) as api:
+        headers = signed_in(api)
+        chat_id = new_chat(api, headers)
+        initial = send(api, headers, chat_id, "Explore Bengaluru")
+        wait_for(api, headers, chat_id, initial["run_id"])
+
+        correction = send(
+            api,
+            headers,
+            chat_id,
+            "I asked about Hyderabad why are you planning for Bengaluru",
+        )
+        wait_for(api, headers, chat_id, correction["run_id"])
+        reply = last_reply(api, headers, chat_id)
+        artifact = api.get(f"/v1/artifacts/{reply['artifact']['id']}", headers=headers).json()
+
+        assert artifact["requirements"]["waypoints"] == ["Hyderabad", "Hyderabad"]
+        assert "couldn't tell what to change" not in reply["text"].casefold()
+
+
 def test_sending_a_new_message_abandons_the_pending_question(tmp_path: Path) -> None:
     with app_with(tmp_path) as api:
         headers = signed_in(api)
@@ -164,10 +239,82 @@ def test_free_form_language_uses_the_model_and_records_usage(tmp_path: Path) -> 
         artifact = api.get(f"/v1/artifacts/{reply['artifact']['id']}", headers=headers).json()
         assert artifact["requirements"]["travellers"] == 4
         assert artifact["provenance"]["prompt_versions"] == {
-            "intent": "v1",
-            "parse_request": "v1",
+            "action_router": "v3",
+            "parse_request": "v3",
             "narrate": "v1",
         }
+
+
+def test_region_only_follow_up_replans_without_out_of_region_must_visit_stops(
+    tmp_path: Path,
+) -> None:
+    providers = FakeProviders(
+        geocoder=FakeGeocoder(
+            named_places={
+                "udaipur": GeoPlace("nominatim:udaipur", "Udaipur", 24.5854, 73.7125, "Rajasthan")
+            }
+        )
+    )
+    with app_with(tmp_path, providers=providers, llm_enabled=False) as api:
+        headers = signed_in(api)
+        chat_id = new_chat(api, headers)
+        first = send(
+            api,
+            headers,
+            chat_id,
+            "from Jaipur to Udaipur by train for 3 days; include sacred sites like Khatu Shyam",
+        )
+        wait_for(api, headers, chat_id, first["run_id"])
+
+        correction = send(
+            api,
+            headers,
+            chat_id,
+            "If I am saving only to include places in Rajasthan "
+            "why are you including places in UP?",
+        )
+        wait_for(api, headers, chat_id, correction["run_id"])
+        reply = last_reply(api, headers, chat_id)
+        artifact = api.get(f"/v1/artifacts/{reply['artifact']['id']}", headers=headers).json()
+
+        assert artifact["requirements"]["region_scope"] == "Rajasthan"
+        stops = [stop for day in artifact["itinerary"]["days"] for stop in day["stops"]]
+        assert any(stop["name"] == "Khatu Shyam Ji Temple" for stop in stops)
+        assert not any(stop["coordinate"]["longitude"] > 80 for stop in stops)
+
+
+def test_model_selected_chat_action_controls_graph_routing(tmp_path: Path) -> None:
+    llm = FakeLlm({IntentOut: lambda _: IntentOut(intent="log_expense", confidence=1)})
+    with app_with(tmp_path, llm) as api:
+        headers = signed_in(api)
+        chat_id = new_chat(api, headers)
+        started = send(api, headers, chat_id, "What is Jaipur famous for?")
+        assert wait_for(api, headers, chat_id, started["run_id"])["status"] == "completed"
+        reply = last_reply(api, headers, chat_id)
+        assert reply["guide_card"] is None
+        assert "couldn't find an amount" in reply["text"]
+        assert api.get(f"/v1/chats/{chat_id}/expenses", headers=headers).json()["items"] == []
+
+
+def test_model_answers_a_stable_question_without_running_a_tool_workflow(tmp_path: Path) -> None:
+    llm = FakeLlm(
+        {
+            ScriptedAction: lambda _: ScriptedAction(
+                intent="answer", answer="Paris is the capital of France."
+            )
+        }
+    )
+    with app_with(tmp_path, llm) as api:
+        headers = signed_in(api)
+        chat_id = new_chat(api, headers)
+        started = send(api, headers, chat_id, "What is the capital of France?")
+        run = wait_for(api, headers, chat_id, started["run_id"])
+        reply = last_reply(api, headers, chat_id)
+
+        assert run["status"] == "completed"
+        assert run["usage"]["llm_calls"] == 1
+        assert reply["text"] == "Paris is the capital of France."
+        assert reply["artifact"] is None
 
 
 def test_a_narration_with_an_invented_number_is_replaced_by_the_template(tmp_path: Path) -> None:
@@ -268,3 +415,47 @@ def test_guide_questions_name_their_city(tmp_path: Path, prompt: str) -> None:
         started = send(api, headers, chat_id, prompt)
         wait_for(api, headers, chat_id, started["run_id"])
         assert last_reply(api, headers, chat_id)["guide_card"]["id"] == "jaipur"
+
+
+def test_sacred_site_question_searches_the_named_region_not_the_active_trip(
+    tmp_path: Path,
+) -> None:
+    site = Place(
+        page_id=123456,
+        title="Example Rajasthan Temple",
+        description="Hindu temple (OpenStreetMap)",
+        lat=26.0,
+        lon=75.0,
+        kind=StopType.TEMPLE,
+        score=11,
+        url="https://www.openstreetmap.org/node/123456",
+        source_id="osm:node/123456",
+    )
+    providers = FakeProviders(sacred_sites=FakeSacredSites(regions={"Rajasthan": [site]}))
+
+    def select_action(user: str) -> IntentOut:
+        selected = "plan_trip" if "plan a trip" in user.lower() else "guide_question"
+        return IntentOut(intent=selected, confidence=1)
+
+    llm = FakeLlm({IntentOut: select_action})
+    with app_with(tmp_path, llm, providers=providers) as api:
+        headers = signed_in(api)
+        chat_id = new_chat(api, headers)
+        started = send(
+            api, headers, chat_id, "Plan a trip from Raipur to Jaipur by train for 3 days"
+        )
+        wait_for(api, headers, chat_id, started["run_id"])
+
+        started = send(
+            api,
+            headers,
+            chat_id,
+            "What are famous temples, Jyotirlinga, tirth or dham nhi Rajasthan to visit?",
+        )
+        wait_for(api, headers, chat_id, started["run_id"])
+        reply = last_reply(api, headers, chat_id)
+
+        assert "Example Rajasthan Temple" in reply["text"]
+        assert "Rajasthan" in reply["text"]
+        assert "Pink City" not in reply["text"]
+        assert "https://www.openstreetmap.org/node/123456" in reply["text"]

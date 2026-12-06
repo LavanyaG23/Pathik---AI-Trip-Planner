@@ -39,10 +39,10 @@ production deployment. See [`docs/build-plan.md`](docs/build-plan.md) for the ph
 | | PyJWT | Guest tokens issued by the API; member tokens verified against an external identity provider |
 | | structlog, OpenTelemetry (FastAPI, httpx and SQLAlchemy instrumentation, OTLP/HTTP exporter) | Structured logs and tracing |
 | **AI** | LangGraph 1.x | Conversation graph with a pause-and-resume "clarify" step, checkpointed per chat (SQLite or PostgreSQL) |
-| | Anthropic Claude through the `anthropic` SDK (default `claude-haiku-4-5` for fast tasks, `claude-sonnet-4-5` for heavier ones; set `MODEL_FAST` and `MODEL_PLANNER` and check the names are valid for your account) | Intent, request parsing, narration, expense extraction, guide drafting. Optional |
+| | Anthropic Claude through the `anthropic` SDK (default `claude-haiku-4-5` for all roles; set `MODEL_FAST` and `MODEL_PLANNER` to override) | Action routing, direct general answers, request parsing, narration, expense extraction. Optional |
 | | Versioned prompt files (`apps/api/src/pathik/prompts/<name>/vN.md`) | Prompts as code |
-| | Rules first, model second | Deterministic parsers decide when they can; the model is a fallback |
-| **Data sources** | Nominatim (geocoding and hotels), OSRM (routes), Wikipedia (sights, guides), Wikivoyage (guides) | All public and keyless, used from the API only |
+| | LLM action routing first, deterministic fallback | Free-text messages select an allow-listed action when the model is available; rule parsing remains as fallback |
+| **Data sources** | Nominatim (geocoding and hotels), OSRM (routes), Wikipedia (sights, guides), Wikivoyage (guides), OpenStreetMap + Wikidata (Hindu sacred sites) | Public and keyless, used from the API only |
 | **Quality** | pytest, pytest-asyncio, fakeredis, coverage (85% floor), ruff, mypy `--strict` | Tests and static checks |
 | **Delivery** | GitHub Actions, Docker, Docker Compose | CI, image, local PostgreSQL and Redis |
 
@@ -196,7 +196,7 @@ flowchart LR
 
 | Node | Does | Model use |
 | --- | --- | --- |
-| `intake` | Classifies the message: plan, expense, guide question, other | Rules first; the model only when unsure |
+| `intake` | Routes messages to an answer, trip, expense, guide, or other action | Model selects an allow-listed action first; rules are the fallback |
 | `parse_request` | Turns text into a structured trip request, or a patch to the previous one | Rules first; the model returns a validated patch |
 | `clarify` | Pauses with a form (`interrupt`), resumes with the answers; at most two rounds | None |
 | `plan_trip` | Runs the deterministic planner and stores the plan | None |
@@ -235,7 +235,16 @@ $env:HTTPS_PROXY = "http://127.0.0.1:10018"    # only if you must go through a p
 $env:NO_PROXY = "localhost,127.0.0.1"
 ```
 
-To enable the language model (optional): `$env:ANTHROPIC_API_KEY = "sk-ant-..."` before starting the backend.
+To enable the language model, copy `.env.example` to `.env` at the repository root and set your key:
+
+```dotenv
+ANTHROPIC_API_KEY=your-anthropic-api-key
+MODEL_FAST=claude-haiku-4-5
+MODEL_PLANNER=claude-haiku-4-5
+```
+
+`.env` is ignored by Git; do not commit your key. The same key can instead be set in PowerShell
+before starting the backend with `$env:ANTHROPIC_API_KEY = "your-anthropic-api-key"`.
 
 **2. Web UI** (http://localhost:5173)
 
@@ -289,7 +298,7 @@ Key settings, all environment variables or a `.env` file (see
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_TRACES_CONSOLE` | Tracing | off |
 | `API_URL` (web dev server) | Where the Vite proxy sends `/v1` | `http://localhost:8000` |
 
-**Public map services.** Nominatim, the OSRM demo server and Wikipedia are free, keyless and rate-limited. They are
+**Public map services.** Nominatim, the OSRM demo server, Wikipedia, Overpass and Wikidata are free, keyless and rate-limited. They are
 fine for development, not for production traffic; the adapters isolate them so self-hosted or keyed services can
 replace them. Set a real contact in `PROVIDER_USER_AGENT` before deploying.
 
@@ -306,7 +315,7 @@ model key, and is what CI runs on every change.
 | --- | --- | --- |
 | **Domain invariants** | A plan cannot exist with an unsourced coordinate, a duplicate stop, or a day over the driving limit | `domain/itinerary.py`, `tests/domain/test_itinerary.py` |
 | **Planner golden cases on fake providers** | Road plan has night stops, hotels and costs; days are extended with a warning when too short; unchosen mode gives a road/train/flight comparison; round trips end at the origin; unknown places, geocoder and routing outages, missing sights and hotels degrade with a visible warning instead of invented data; budget overruns are flagged; "more places" changes the count | `tests/domain/test_route_planner.py`, `tests/fake_providers.py` |
-| **Agent behaviour with a scripted model** | Free-form phrasing becomes the same request as the rule path; a bad model patch is ignored; intent uses rules first and the model only when unsure; narration that changes a number is replaced by the template; model-extracted expense amounts must appear in the user's message; model calls are budgeted per run; everything works with the model off | `tests/domain/test_language.py`, `tests/api/test_conversation_api.py`, `tests/fake_llm.py` |
+| **Agent behaviour with a scripted model** | Free-form messages reach the allow-listed action router first; stable questions can be answered directly, while data-dependent requests select tools; deterministic parsing remains available when the model is off or fails; unsafe patches and unsupported amounts are rejected; model calls are budgeted per run | `tests/domain/test_language.py`, `tests/api/test_conversation_api.py`, `tests/fake_llm.py` |
 | **Graph control flow** | A vague request pauses with a form and resumes into a plan; a paused run survives a restart; a new message abandons the pending question; it stops asking after two rounds | `tests/api/test_conversation_api.py` |
 | **Run lifecycle** | SSE replay with `Last-Event-ID`, cancel, recovery of stale runs, one run per chat, idempotency, tenant isolation | `tests/api/test_runs_api.py`, `tests/api/test_platform.py` |
 | **Edits and expenses** | A new plan version per edit, only changed legs re-routed, invalid operations rejected without saving, expenses parsed and edited on the server | `tests/api/test_edits_api.py`, `tests/api/test_expenses_api.py`, `tests/domain/test_expenses.py` |
@@ -357,7 +366,7 @@ docs are at `http://localhost:8000/docs`.
 
 ### Trip planning
 
-Planning calls the public Nominatim, OSRM and Wikipedia services from the API (never from the browser),
+Planning calls the public Nominatim, OSRM, Wikipedia, Overpass and Wikidata services from the API (never from the browser),
 identifying itself with `PROVIDER_USER_AGENT`; set a real contact there before deploying. If your network
 inspects HTTPS and requests fail with certificate errors, set `PROVIDER_SYSTEM_CERTS=true` to trust the operating
 system's certificate store. To plan one trip against the real services without the web app:
@@ -373,10 +382,11 @@ fails when `apps/api/openapi.json` is stale).
 
 ### Language model (optional)
 
-Everything works without a model: rules parse requests, and templates write replies. To let a model handle free-form
-phrasing and reword replies, set `ANTHROPIC_API_KEY` (optionally `MODEL_FAST`, `MODEL_PLANNER`, `LLM_ENABLED=false`
-to switch it off, `LLM_MAX_CALLS_PER_RUN`). A model never supplies facts: it classifies a message, returns a
-structured requirements patch, or rewords a reply, and a reworded reply that introduces any number is discarded.
+Everything works without a model: rules parse requests, and templates write replies. With `ANTHROPIC_API_KEY`
+configured, every free-text message first reaches the action router. It can answer stable general-knowledge questions
+directly or choose an app action; current and provider-backed information goes through the relevant tool workflow.
+Trip details are still validated, and narration that introduces any unsupported number is discarded. Set
+`LLM_ENABLED=false` to switch the model off; `MODEL_FAST`, `MODEL_PLANNER`, and `LLM_MAX_CALLS_PER_RUN` are optional.
 Conversation state (including a question waiting for your answer) is checkpointed by LangGraph, in a file beside the
 SQLite database in development and in PostgreSQL otherwise (`CHECKPOINTER` overrides).
 
@@ -432,19 +442,36 @@ day-by-day plan:
 
 - Road distance and drive time come from OSRM. Days of driving follow from a daily driving
   limit (default 6 h, with a 20% traffic allowance). Overnight stops are chosen along the route
-  for nearby notable places (Wikipedia geosearch) and available hotels (OpenStreetMap via
-  Nominatim), and each day is routed stop by stop.
+  for nearby notable places (Wikipedia geosearch), Hindu sacred sites (OpenStreetMap and
+  Wikidata), and available hotels (OpenStreetMap via Nominatim), and each day is routed stop by
+  stop. Sacred-site stops include source IDs so they can be checked and edited like other places.
+- Sacred-site recommendations require Hindu affiliation in provider data; other-faith and
+  unverified religious places are omitted, so coverage may be lower.
+- Ask for a named place, for example "include Hindu sacred sites like Khatu Shyam", to add it as a
+  geocoded temple stop and route through it. The route and estimated costs are recalculated, and
+  the trip may need extra travel days. Named-place lookups are scoped to the trip's shared state
+  when its waypoints are all in one state, and an out-of-state match is rejected. You can also say
+  "only include places in Rajasthan" to scope an existing trip. Broad sacred-site searches use
+  available public map records; coverage is incomplete, so the plan warns that it cannot guarantee
+  every site.
+- Chat questions about Hindu temples and pilgrimage sites search the named city or administrative
+  region in OpenStreetMap and Wikidata, with source links in the answer. Coverage depends on
+  those providers' records.
 - Without a travel mode you get a road / train / flight comparison (including hotels, food and
   local travel) and hotel suggestions per city. Say "go by train" to plan it.
 - Costs: fuel from mileage and petrol price ("mileage 18", "petrol 105"), estimated tolls,
   hotels, food, and train/flight fares for the number of travellers ("4 people"). Train and
   flight fares and hotel prices are **estimates from distance and star rating, not live
   quotes**; there is no free fares API.
-The map and routing services are public and keyless (Nominatim, the OSRM demo server, Wikipedia), which is fine for
+- **City-only plans.** "Plan 2 days to explore Hyderabad" builds a local sightseeing itinerary
+  without asking for a second endpoint or selecting an inter-city travel mode. It estimates local
+  transport and food without assuming hotel stays.
+The map and routing services are public and keyless (Nominatim, the OSRM demo server, Wikipedia, Overpass and Wikidata), which is fine for
 development but not for production traffic. The API calls them, never the browser, and the adapters can be swapped for
 self-hosted or keyed services.
 
-- Single-city demos ("3 days in Jaipur") still use the built-in Varanasi/Jaipur data.
+- The in-browser fallback still uses built-in Varanasi/Jaipur data for sample itineraries; it also
+  supports city-only planning when nearby place data is available.
 
 Expenses are tracked in the same chat ("spent 450 on lunch at LMB", "paid 200 for auto and
 150 for chai on day 2", "show my expenses", "undo last expense"). The right panel has an

@@ -72,12 +72,13 @@ export interface TripBrief {
 }
 
 export type TravelMode = "road" | "train" | "flight";
+export type TripMode = TravelMode | "local";
 
-/** A road/train/flight trip between named places, parsed from the user's message. */
+/** A city plan or road/train/flight trip parsed from the user's message. */
 export interface RouteRequest {
   waypoints: string[];
   /** null means the user hasn't chosen yet, so we compare all modes first. */
-  mode: TravelMode | null;
+  mode: TripMode | null;
   days: number | null;
   travellers: number;
   mileageKmpl: number;
@@ -128,7 +129,7 @@ export interface ModeOption {
 
 /** Plan details that don't fit the strict backend Itinerary schema. */
 export interface TripExtras {
-  mode: TravelMode | null;
+  mode: TripMode | null;
   routeLabel: string;
   distanceKm: number;
   travelMinutes: number;

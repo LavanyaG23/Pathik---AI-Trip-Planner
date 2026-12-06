@@ -43,6 +43,7 @@ def make_settings(tmp_path: Any, **overrides: Any) -> Settings:
         log_level="WARNING",
         guest_jwt_secret=SecretStr("test-guest-secret-0123456789-0123456789"),
         stream_delay_seconds=0,
+        llm_enabled=overrides.pop("llm_enabled", False),
         **overrides,
     )
 

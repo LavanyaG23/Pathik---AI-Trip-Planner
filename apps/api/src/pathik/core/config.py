@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     osrm_url: str = "https://router.project-osrm.org"
     wikipedia_url: str = "https://en.wikipedia.org/w/api.php"
     wikivoyage_url: str = "https://en.wikivoyage.org/w/api.php"
+    overpass_url: str = "https://overpass-api.de/api/interpreter"
+    wikidata_sparql_url: str = "https://query.wikidata.org/sparql"
     provider_timeout_seconds: float = 25.0
     # Trust the operating system's certificate store, for networks that inspect HTTPS traffic.
     provider_system_certs: bool = False
@@ -73,7 +75,7 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     llm_enabled: bool = True
     model_fast: str = "claude-haiku-4-5"
-    model_planner: str = "claude-sonnet-4-5"
+    model_planner: str = "claude-haiku-4-5"
     llm_timeout_seconds: float = 30.0
     llm_max_calls_per_run: int = 6
     # Where LangGraph keeps checkpoints: "memory", "sqlite" or "postgres" (empty: by DATABASE_URL).

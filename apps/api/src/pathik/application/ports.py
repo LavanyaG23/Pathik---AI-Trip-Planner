@@ -36,6 +36,16 @@ class PlacesProvider(Protocol):
         ...
 
 
+class SacredSitesProvider(Protocol):
+    async def nearby(self, center: LatLon, radius_m: int = 25000) -> list[Place]:
+        """Structured Hindu sacred sites near a point, with verifiable source identifiers."""
+        ...
+
+    async def in_region(self, region: str) -> list[Place]:
+        """Structured Hindu sacred sites within a named administrative area."""
+        ...
+
+
 class HotelsProvider(Protocol):
     async def find(self, center: LatLon) -> list[Hotel]:
         """A few hotel suggestions near a point; empty when none are known."""
@@ -51,6 +61,9 @@ class Providers(Protocol):
 
     @property
     def places(self) -> PlacesProvider: ...
+
+    @property
+    def sacred_sites(self) -> SacredSitesProvider: ...
 
     @property
     def hotels(self) -> HotelsProvider: ...

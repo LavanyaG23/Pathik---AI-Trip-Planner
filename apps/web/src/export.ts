@@ -256,7 +256,7 @@ export function buildPanelDocument(data: PanelExport): string {
   const multiDay = !!itinerary && itinerary.days.length > 1;
   const stats =
     extras && extras.mode !== null
-      ? `<div class="stats"><div><strong>${extras.distanceKm} km</strong>route distance</div><div><strong>${formatDuration(extras.travelMinutes)}</strong>${extras.mode === "road" ? "driving" : "travelling"}</div><div><strong>${extras.days} days · ${extras.nights} nights</strong>${extras.travellers} traveller${extras.travellers > 1 ? "s" : ""}</div><div><strong>${formatInr(extras.totalInr)}</strong>estimated total</div></div>`
+      ? `<div class="stats"><div><strong>${extras.distanceKm} km</strong>${extras.mode === "local" ? "local route" : "route distance"}</div><div><strong>${formatDuration(extras.travelMinutes)}</strong>${extras.mode === "local" ? "local travel" : extras.mode === "road" ? "driving" : "travelling"}</div><div><strong>${extras.days} days · ${extras.nights} nights</strong>${extras.travellers} traveller${extras.travellers > 1 ? "s" : ""}</div><div><strong>${formatInr(extras.totalInr)}</strong>estimated total</div></div>`
       : "";
   const warnings = (itinerary?.warnings ?? [])
     .map((w) => `<div class="warning">${esc(w)}</div>`)

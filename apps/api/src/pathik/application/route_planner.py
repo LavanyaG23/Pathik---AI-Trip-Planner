@@ -45,7 +45,7 @@ from pathik.domain.itinerary import (
     Stop,
     StopType,
 )
-from pathik.domain.route_request import RouteRequest
+from pathik.domain.route_request import RouteRequest, TripMode
 from pathik.domain.trip import (
     CityHotels,
     CostLine,
@@ -83,6 +83,65 @@ def coordinate(p: LatLon | GeoPlace | Place) -> Coordinate:
     return Coordinate(latitude=p.lat, longitude=p.lon)
 
 
+def _distance_to_segment(point: GeoPlace, start: GeoPlace, end: GeoPlace) -> tuple[float, float]:
+    latitude_scale = 111.32
+    longitude_scale = latitude_scale * math.cos(math.radians((start.lat + end.lat) / 2))
+    px, py = point.lon * longitude_scale, point.lat * latitude_scale
+    sx, sy = start.lon * longitude_scale, start.lat * latitude_scale
+    ex, ey = end.lon * longitude_scale, end.lat * latitude_scale
+    dx, dy = ex - sx, ey - sy
+    length_squared = dx * dx + dy * dy
+    fraction = (
+        0.0
+        if length_squared == 0
+        else max(0.0, min(1.0, ((px - sx) * dx + (py - sy) * dy) / length_squared))
+    )
+    projected = LatLon(
+        start.lat + fraction * (end.lat - start.lat),
+        start.lon + fraction * (end.lon - start.lon),
+    )
+    return haversine_km(point, projected), fraction
+
+
+def _insert_required_sites(
+    waypoints: list[GeoPlace], requested: list[GeoPlace]
+) -> tuple[list[GeoPlace], set[str]]:
+    insertions: dict[int, list[tuple[float, GeoPlace]]] = {}
+    required_ids: set[str] = set()
+    seen_ids: set[str] = set()
+    for site in requested:
+        if site.id in seen_ids:
+            continue
+        seen_ids.add(site.id)
+        existing = next((point for point in waypoints if haversine_km(site, point) <= 0.5), None)
+        if existing is not None:
+            required_ids.add(existing.id)
+            continue
+        candidates: list[tuple[float, int, float]] = []
+        for index, (start, end) in enumerate(zip(waypoints, waypoints[1:], strict=False)):
+            distance, fraction = _distance_to_segment(site, start, end)
+            candidates.append((distance, index, fraction))
+        _, leg, fraction = min(candidates, key=lambda item: item[0])
+        insertions.setdefault(leg, []).append((fraction, site))
+        required_ids.add(site.id)
+
+    ordered: list[GeoPlace] = []
+    for index, waypoint in enumerate(waypoints[:-1]):
+        ordered.append(waypoint)
+        ordered.extend(
+            site for _, site in sorted(insertions.get(index, []), key=lambda item: item[0])
+        )
+    ordered.append(waypoints[-1])
+    return ordered, required_ids
+
+
+def _shared_region(waypoints: list[GeoPlace]) -> str | None:
+    if not waypoints or any(not waypoint.region for waypoint in waypoints):
+        return None
+    regions = {waypoint.region.casefold() for waypoint in waypoints if waypoint.region}
+    return waypoints[0].region if len(regions) == 1 else None
+
+
 @dataclass
 class _Item:
     stop: Stop
@@ -106,16 +165,24 @@ class _Night:
 class _State:
     sources: set[str] = field(default_factory=set)
     warnings: list[str] = field(default_factory=list)
-    used_pages: set[int] = field(default_factory=set)
+    used_places: set[str] = field(default_factory=set)
     sights_missing: bool = False
+    sacred_sites_missing: bool = False
     fallback_legs: bool = False
     place_notes: dict[str, PlaceNote] = field(default_factory=dict)
     hotel_map: dict[str, list[Hotel]] = field(default_factory=dict)
     night_number: int = 0
 
 
-def assumptions_for(req: RouteRequest, mode: str | None) -> list[str]:
-    if mode in (None, "road"):
+def assumptions_for(req: RouteRequest, mode: TripMode | None) -> list[str]:
+    if mode == "local":
+        travel = [
+            "This plan stays in one city; distances and times between sightseeing stops use "
+            "OpenStreetMap road routing.",
+            f"Local transport is guessed at ₹{LOCAL_TRANSPORT_INR_PER_DAY} per day for cabs "
+            "and autos.",
+        ]
+    elif mode in (None, "road"):
         travel = [
             "Distances come from OpenStreetMap road routing; drive times are increased by 20% "
             "for traffic and breaks.",
@@ -133,13 +200,20 @@ def assumptions_for(req: RouteRequest, mode: str | None) -> list[str]:
             f"Local transport is guessed at ₹{LOCAL_TRANSPORT_INR_PER_DAY} per day for cabs "
             "and autos.",
         ]
+    hotel_assumption = (
+        []
+        if mode == "local"
+        else [
+            "Hotels come from OpenStreetMap near each stop. Room prices are guesses "
+            f"({format_inr(DEFAULT_ROOM_INR)} by default, or from the star rating)."
+        ]
+    )
     return [
         *travel,
-        "Hotels come from OpenStreetMap near each stop. Room prices are guesses "
-        f"({format_inr(DEFAULT_ROOM_INR)} by default, or from the star rating).",
+        *hotel_assumption,
         f"Food is ₹{FOOD_INR_PER_PERSON_DAY} per person per day. Entry fees are not included.",
-        "Places to visit are notable Wikipedia pages near the route. "
-        "Opening hours are not checked.",
+        "Places to visit come from Wikipedia geosearch; Hindu sacred sites are also checked "
+        "against OpenStreetMap and Wikidata. Opening hours are not checked.",
     ]
 
 
@@ -147,11 +221,25 @@ async def plan_route(req: RouteRequest, providers: Providers) -> AsyncIterator[P
     """Yield progress steps, then one ``DoneEvent`` with the finished plan."""
     state = _State()
     run_id = secrets.token_hex(4)
+    if any(
+        any(term in interest.casefold() for term in ("temple", "sacred", "pilgrimage"))
+        for interest in req.interests
+    ):
+        state.warnings.append(
+            "Sacred-site listings depend on public map data and cannot guarantee every temple "
+            "or pilgrimage site."
+        )
 
     yield StepEvent("geocode", "Finding the places on the map")
     geo: list[GeoPlace] = []
     skipped: list[str] = []
     for index, name in enumerate(req.waypoints):
+        if (
+            req.mode == "local"
+            and index > 0
+            and name.casefold() == req.waypoints[index - 1].casefold()
+        ):
+            continue
         try:
             found = await providers.geocoder.geocode(name)
         except ProviderError as error:
@@ -166,13 +254,46 @@ async def plan_route(req: RouteRequest, providers: Providers) -> AsyncIterator[P
             skipped.append(name)
     if skipped:
         state.warnings.append(f"Could not locate: {', '.join(skipped)}. Left out of the plan.")
+
+    region_scope = req.region_scope or _shared_region(geo)
+    requested_sites: list[GeoPlace] = []
+    for name in req.must_visit:
+        try:
+            query = f"{name}, {region_scope}, India" if region_scope else name
+            found = await providers.geocoder.geocode(query)
+        except ProviderError:
+            found = None
+        if found is None:
+            state.warnings.append(
+                f"Could not locate the requested sacred site “{name}”; it was not added."
+            )
+        elif region_scope and (
+            found.region is None or found.region.casefold() != region_scope.casefold()
+        ):
+            state.warnings.append(
+                f"The requested stop “{name}” could not be verified in {region_scope}; "
+                "it was excluded from the route."
+            )
+        else:
+            requested_sites.append(found)
+    if req.mode == "local":
+        required_site_ids = {site.id for site in requested_sites}
+        geo.extend(site for site in requested_sites if site.id not in {point.id for point in geo})
+    else:
+        geo, required_site_ids = _insert_required_sites(geo, requested_sites)
+
     names = [g.name for g in geo]
     leg_count = len(geo) - 1
 
-    yield StepEvent("route", "Calculating road distances and drive times")
+    yield StepEvent(
+        "route",
+        "Preparing local sightseeing"
+        if req.mode == "local"
+        else "Calculating road distances and drive times",
+    )
     overview: list[RoutedLeg] = []
     infos: list[LegInfo] = []
-    for i in range(leg_count):
+    for i in range(0 if req.mode == "local" else leg_count):
         try:
             routed = await providers.router.overview(pos(geo[i]), pos(geo[i + 1]))
         except ProviderError as error:
@@ -198,10 +319,25 @@ async def plan_route(req: RouteRequest, providers: Providers) -> AsyncIterator[P
             )
         )
 
-    yield StepEvent("compare", "Comparing road, train and flight")
-    options = compare_modes(infos, req)
-    route_label = " → ".join(names)
-    planner = _Planner(req, providers, state, geo, overview, infos, options, route_label, run_id)
+    if req.mode == "local":
+        options = []
+    else:
+        yield StepEvent("compare", "Comparing road, train and flight")
+        options = compare_modes(infos, req)
+    route_label = geo[0].name if req.mode == "local" else " → ".join(names)
+    planner = _Planner(
+        req,
+        providers,
+        state,
+        geo,
+        overview,
+        infos,
+        options,
+        route_label,
+        run_id,
+        required_site_ids,
+        region_scope,
+    )
 
     if req.mode is None:
         yield StepEvent("hotels", "Looking up hotels in each city")
@@ -224,6 +360,8 @@ class _Planner:
         options: list[ModeOption],
         route_label: str,
         run_id: str,
+        required_site_ids: set[str],
+        region_scope: str | None,
     ) -> None:
         self.req = req
         self.providers = providers
@@ -234,8 +372,16 @@ class _Planner:
         self.options = options
         self.route_label = route_label
         self.run_id = run_id
+        self.required_site_ids = required_site_ids
+        self.region_scope = region_scope
         self.rooms = rooms_for(req.travellers)
         self.hotel_cache: dict[str, list[Hotel]] = {}
+        self.sacred_cache: dict[tuple[int, int], list[Place]] = {}
+        self.sacred_region_cache: dict[str, list[Place]] = {}
+        self.include_sacred = any(
+            any(term in interest.casefold() for term in ("temple", "sacred", "pilgrimage"))
+            for interest in req.interests
+        )
         for g in geo:
             state.sources.add(g.id)
 
@@ -273,19 +419,86 @@ class _Planner:
             self.state.sights_missing = True
             return []
 
+    async def sacred_sites_around(self, point: LatLon) -> list[Place]:
+        try:
+            return await self.providers.sacred_sites.nearby(point)
+        except ProviderError:
+            self.state.sacred_sites_missing = True
+            return []
+
     def unique_places(self, lists: list[list[Place]]) -> list[Place]:
-        seen: dict[int, Place] = {}
+        seen: list[Place] = []
         for places in lists:
             for place in places:
-                seen.setdefault(place.page_id, place)
-        return [p for p in seen.values() if p.page_id not in self.state.used_pages]
+                duplicate = next(
+                    (
+                        index
+                        for index, existing in enumerate(seen)
+                        if existing.source_key == place.source_key
+                        or (
+                            existing.wikidata_id is not None
+                            and existing.wikidata_id == place.wikidata_id
+                        )
+                        or (
+                            abs(existing.lat - place.lat) < 0.0005
+                            and abs(existing.lon - place.lon) < 0.0005
+                        )
+                    ),
+                    None,
+                )
+                if duplicate is None:
+                    seen.append(place)
+                elif place.score > seen[duplicate].score:
+                    seen[duplicate] = place
+        return [p for p in seen if p.source_key not in self.state.used_places]
 
     async def city_pool(self, center: HasPosition) -> list[Place]:
         offsets = ((0.0, 0.0), (0.07, 0.0), (0.0, 0.07))
         lists = await asyncio.gather(
             *(self.places_around(LatLon(center.lat + dy, center.lon + dx)) for dy, dx in offsets)
         )
-        return [p for p in self.unique_places(list(lists)) if haversine_km(p, center) <= 14]
+        nearby = [p for p in self.unique_places(list(lists)) if haversine_km(p, center) <= 14]
+        if not self.include_sacred and not any(
+            haversine_km(center, waypoint) <= 1 for waypoint in self.geo
+        ):
+            return nearby
+        key = (round(center.lat * 1000), round(center.lon * 1000))
+        if self.region_scope:
+            sacred = []
+        else:
+            if key not in self.sacred_cache:
+                try:
+                    self.sacred_cache[key] = await self.providers.sacred_sites.nearby(
+                        LatLon(center.lat, center.lon)
+                    )
+                except ProviderError:
+                    self.state.sacred_sites_missing = True
+                    self.sacred_cache[key] = []
+            sacred = [
+                place for place in self.sacred_cache[key] if haversine_km(place, center) <= 25
+            ]
+        regional = await self.sacred_places_in_nearest_region(center)
+        return self.unique_places([nearby, sacred, regional])
+
+    async def sacred_places_in_nearest_region(self, center: HasPosition) -> list[Place]:
+        if not self.include_sacred:
+            return []
+        region = (
+            self.region_scope
+            or min(self.geo, key=lambda waypoint: haversine_km(center, waypoint)).region
+        )
+        if not region:
+            return []
+        key = region.casefold()
+        if key not in self.sacred_region_cache:
+            try:
+                self.sacred_region_cache[key] = await self.providers.sacred_sites.in_region(region)
+            except ProviderError:
+                self.state.sacred_sites_missing = True
+                self.sacred_region_cache[key] = []
+        return [
+            place for place in self.sacred_region_cache[key] if haversine_km(place, center) <= 25
+        ]
 
     @staticmethod
     def order_from(start: LatLon, places: list[Place]) -> list[Place]:
@@ -301,15 +514,15 @@ class _Planner:
 
     def pick_cluster(self, pool: list[Place], count: int, start: LatLon) -> list[Place]:
         available = sorted(
-            (p for p in pool if p.page_id not in self.state.used_pages),
-            key=lambda p: -p.score,
+            (p for p in pool if p.source_key not in self.state.used_places),
+            key=lambda p: (-p.score, haversine_km(start, p)),
         )
         if not available or count <= 0:
             return []
         seed = available[0]
         near = sorted(available[1:30], key=lambda p: haversine_km(seed, p))[: count - 1]
         picks = self.order_from(start, [seed, *near])
-        self.state.used_pages.update(p.page_id for p in picks)
+        self.state.used_places.update(p.source_key for p in picks)
         return picks
 
     async def route_places(self, path: list[LatLon], count: int) -> list[Place]:
@@ -324,9 +537,20 @@ class _Planner:
             km += 80
         if not samples:
             samples.append(point_at_km(path, cumulative, total / 2))
-        pool = self.unique_places(
-            list(await asyncio.gather(*(self.places_around(s) for s in samples)))
-        )
+        result_sets = list(await asyncio.gather(*(self.places_around(s) for s in samples)))
+        if self.include_sacred:
+            if not self.region_scope:
+                result_sets.extend(
+                    await asyncio.gather(*(self.sacred_sites_around(sample) for sample in samples))
+                )
+            regions = (
+                [self.region_scope]
+                if self.region_scope
+                else [waypoint.region for waypoint in self.geo if waypoint.region is not None]
+            )
+            for region in regions:
+                result_sets.append(await self.sacred_region_by_name(region))
+        pool = self.unique_places(result_sets)
         sparse = decimate(path, 300)
 
         def detour(place: Place) -> float:
@@ -339,20 +563,30 @@ class _Planner:
                 break
             if all(haversine_km(place, q) > 12 for q in picks):
                 picks.append(place)
-        self.state.used_pages.update(p.page_id for p in picks)
+        self.state.used_places.update(p.source_key for p in picks)
         return sorted(picks, key=lambda p: nearest_index(path, p))
 
+    async def sacred_region_by_name(self, region: str) -> list[Place]:
+        key = region.casefold()
+        if key not in self.sacred_region_cache:
+            try:
+                self.sacred_region_cache[key] = await self.providers.sacred_sites.in_region(region)
+            except ProviderError:
+                self.state.sacred_sites_missing = True
+                self.sacred_region_cache[key] = []
+        return self.sacred_region_cache[key]
+
     def place_stop(self, place: Place) -> Stop:
-        stop_id = f"wiki-{place.page_id}"
+        stop_id = place.stop_id
         self.state.place_notes[stop_id] = PlaceNote(
-            description=place.description or "Notable place (from Wikipedia)", url=place.url
+            description=place.description or "Notable place", url=place.url
         )
         return Stop(
             id=stop_id,
             name=place.title,
             kind=place.kind,
             coordinate=coordinate(place),
-            source_id=self.add_source(f"wikipedia:{place.page_id}"),
+            source_id=self.add_source(place.source_key),
         )
 
     def make_hotel(self, hotels: list[Hotel], town: GeoPlace) -> Stop:
@@ -401,12 +635,14 @@ class _Planner:
                     )
                 )
         kinds = [
-            StopType.ORIGIN
+            StopType.TEMPLE
+            if g.id in self.required_site_ids
+            else StopType.ORIGIN
             if i == 0
             else StopType.DESTINATION
             if i == len(geo) - 1
             else StopType.TRANSIT
-            for i in range(len(geo))
+            for i, g in enumerate(geo)
         ]
         stops = [self.city_stop(f"wp-{i}", g, kinds[i]) for i, g in enumerate(geo)]
         legs = [
@@ -459,6 +695,27 @@ class _Planner:
         req, geo, infos, state = self.req, self.geo, self.infos, self.state
         assert req.mode is not None
         mode = req.mode
+        if mode == "local":
+            yield StepEvent("places", "Finding places to explore in the city")
+            drafts = await self._build_local_drafts(req.days or 2)
+            if state.sights_missing:
+                state.warnings.append(
+                    "Some sightseeing data could not be loaded, so a few days may have "
+                    "fewer places."
+                )
+            if state.sacred_sites_missing:
+                state.warnings.append(
+                    "Some temple and pilgrimage-site data could not be loaded for the city."
+                )
+            yield StepEvent("legs", "Routing local sightseeing stops")
+            days = await self._route_days(drafts)
+            if state.fallback_legs:
+                state.warnings.append(
+                    "Some local legs use straight-line estimates because routing was unavailable."
+                )
+            yield DoneEvent(self._finish(mode, None, drafts, days, 0, [], skipped))
+            return
+
         leg_count = len(geo) - 1
         mode_option = next((o for o in self.options if o.mode == mode), self.options[0])
 
@@ -502,6 +759,10 @@ class _Planner:
             state.warnings.append(
                 "Some sightseeing data could not be loaded, so a few days may have fewer places."
             )
+        if state.sacred_sites_missing:
+            state.warnings.append(
+                "Some temple and pilgrimage-site data could not be loaded for one or more cities."
+            )
 
         yield StepEvent("legs", "Routing each day")
         days = await self._route_days(drafts)
@@ -512,6 +773,33 @@ class _Planner:
         yield DoneEvent(
             self._finish(mode, mode_option, drafts, days, travel_days, night_towns, skipped)
         )
+
+    async def _build_local_drafts(self, day_count: int) -> list[_Draft]:
+        center = self.geo[0]
+        pool = await self.city_pool(pos(center))
+        required = [point for point in self.geo if point.id in self.required_site_ids]
+        drafts: list[_Draft] = []
+        for day in range(1, day_count + 1):
+            start = self.city_stop(
+                f"city-start-{day}", center, StopType.ORIGIN, f"Explore {center.name}"
+            )
+            items = [_Item(start)]
+            if day == 1:
+                items.extend(
+                    _Item(self.city_stop(f"temple-{index}", site, StopType.TEMPLE, site.name))
+                    for index, site in enumerate(required, start=1)
+                )
+            picks = self.pick_cluster(pool, self._count(3), pos(center))
+            if not picks and len(items) == 1:
+                self.state.sights_missing = True
+                items[0] = _Item(
+                    start.model_copy(
+                        update={"warnings": ("No notable places found nearby. Explore locally.",)}
+                    )
+                )
+            items.extend(_Item(self.place_stop(place)) for place in picks)
+            drafts.append(_Draft(items, False))
+        return drafts
 
     async def _overnight_towns(self, leg_index: int, travel_days: int) -> list[_Night]:
         path = self.overview[leg_index].geometry
@@ -563,7 +851,18 @@ class _Planner:
             stay_days = allocation.get(w, 0)
             last_waypoint = w == leg_count
             is_trip_end = last_waypoint and stay_days == 0
-            to_kind = StopType.ORIGIN if ends_home and last_waypoint else StopType.DESTINATION
+            to_kind = (
+                StopType.TEMPLE
+                if to.id in self.required_site_ids
+                else StopType.ORIGIN
+                if ends_home and last_waypoint
+                else StopType.DESTINATION
+            )
+            destination = (
+                self.city_stop(f"temple-{w}", to, StopType.TEMPLE, to.name)
+                if to_kind == StopType.TEMPLE
+                else self.city_stop(f"dest-{w}", to, to_kind, f"Arrive: {to.name}")
+            )
             path = self.overview[i].geometry
             days = per_leg_days[i]
             origin = self.depart_from(cursor) if cursor.kind == StopType.STAY else cursor
@@ -581,11 +880,11 @@ class _Planner:
                         for p in await self.route_places(segment, self._count(2))
                     )
                     if arrival and is_trip_end:
-                        items.append(
-                            _Item(self.city_stop(f"dest-{w}", to, to_kind, f"Arrive: {to.name}"))
-                        )
+                        items.append(_Item(destination))
                         drafts.append(_Draft(items, True))
                     else:
+                        if arrival and to_kind == StopType.TEMPLE:
+                            items.append(_Item(destination))
                         town = to if arrival else nights[i][j].town
                         hotels = self.hotel_cache.get(to.id, []) if arrival else nights[i][j].hotels
                         near = (
@@ -607,7 +906,7 @@ class _Planner:
                     source = self.add_source(f"estimate:{mode}")
                     items.append(
                         _Item(
-                            self.city_stop(f"dest-{w}", to, to_kind, f"Arrive: {to.name}"),
+                            destination,
                             (float(leg.distance_km), leg.minutes, source),
                         )
                     )
@@ -716,8 +1015,8 @@ class _Planner:
 
     def _finish(
         self,
-        mode: str,
-        mode_option: ModeOption,
+        mode: TripMode,
+        mode_option: ModeOption | None,
         drafts: list[_Draft],
         days: list[ItineraryDay],
         travel_days: int,
@@ -739,7 +1038,18 @@ class _Planner:
                 hotel_total += price * self.rooms
         day_count = len(drafts)
         costs: list[CostLine] = []
-        if mode == "road":
+        if mode == "local":
+            costs.append(
+                CostLine(
+                    label="Local transport (estimate)",
+                    amount_inr=day_count * LOCAL_TRANSPORT_INR_PER_DAY,
+                    detail=(
+                        f"{day_count} days × {format_inr(LOCAL_TRANSPORT_INR_PER_DAY)} "
+                        "for cabs and autos"
+                    ),
+                )
+            )
+        elif mode == "road":
             costs.append(
                 CostLine(
                     label="Fuel",
@@ -758,6 +1068,7 @@ class _Planner:
                 )
             )
         else:
+            assert mode_option is not None
             costs.append(
                 CostLine(
                     label=f"{'Train' if mode == 'train' else 'Flight'} fares (estimate)",
@@ -778,16 +1089,17 @@ class _Planner:
                     ),
                 )
             )
-        costs.append(
-            CostLine(
-                label="Hotels (estimate)",
-                amount_inr=round(hotel_total),
-                detail=(
-                    f"{night_count} night{'' if night_count == 1 else 's'} × {self.rooms} "
-                    f"room{'s' if self.rooms > 1 else ''}"
-                ),
+        if mode != "local":
+            costs.append(
+                CostLine(
+                    label="Hotels (estimate)",
+                    amount_inr=round(hotel_total),
+                    detail=(
+                        f"{night_count} night{'' if night_count == 1 else 's'} × {self.rooms} "
+                        f"room{'s' if self.rooms > 1 else ''}"
+                    ),
+                )
             )
-        )
         costs.append(
             CostLine(
                 label="Food (estimate)",
@@ -800,6 +1112,13 @@ class _Planner:
         total_inr = sum(c.amount_inr for c in costs)
 
         day_minutes = [sum(leg.travel_minutes for leg in day.legs) for day in days]
+        if mode == "road":
+            travel_minutes = round(sum(i.road_minutes for i in infos))
+        elif mode == "local":
+            travel_minutes = sum(day_minutes)
+        else:
+            assert mode_option is not None
+            travel_minutes = mode_option.total_minutes
         long_day = next(
             (k for k, m in enumerate(day_minutes) if m > req.drive_hours_per_day * 60 * 1.5), -1
         )
@@ -812,11 +1131,19 @@ class _Planner:
                 f"Estimated total {format_inr(total_inr)} is over your "
                 f"{format_inr(req.budget_inr)} budget."
             )
-        state.warnings.append("Costs and hotel prices are estimates, not live quotes.")
+        state.warnings.append(
+            "Local transport and food costs are estimates, not live quotes."
+            if mode == "local"
+            else "Costs and hotel prices are estimates, not live quotes."
+        )
 
         itinerary = Itinerary(
             id=f"route-{self.run_id}",
-            title=f"{self.route_label} by {mode} · {day_count} days",
+            title=(
+                f"{self.route_label} · {day_count}-day city plan"
+                if mode == "local"
+                else f"{self.route_label} by {mode} · {day_count} days"
+            ),
             days=tuple(days),
             tool_result_ids=frozenset(state.sources),
             daily_driving_limit_minutes=max(600, math.ceil(max(day_minutes) / 30) * 30),
@@ -824,14 +1151,10 @@ class _Planner:
             warnings=tuple(state.warnings),
         )
         extras = TripExtras(
-            mode=mode,  # type: ignore[arg-type]
+            mode=mode,
             route_label=self.route_label,
-            distance_km=round(sum(i.road_km for i in infos)),
-            travel_minutes=(
-                round(sum(i.road_minutes for i in infos))
-                if mode == "road"
-                else mode_option.total_minutes
-            ),
+            distance_km=round(total_km if mode == "local" else sum(i.road_km for i in infos)),
+            travel_minutes=travel_minutes,
             travel_days=travel_days,
             days=day_count,
             nights=night_count,

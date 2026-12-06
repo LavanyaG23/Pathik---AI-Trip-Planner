@@ -27,7 +27,9 @@ class NominatimGeocoder:
     async def geocode(self, query: str) -> GeoPlace | None:
         # India first, because most requests are domestic; then anywhere.
         for extra in ({"countrycodes": "in"}, {}):
-            items = await self._get("search", {"q": query, "limit": "1", **extra})
+            items = await self._get(
+                "search", {"q": query, "limit": "1", "addressdetails": "1", **extra}
+            )
             if items:
                 return _place(items[0])
         return None
@@ -49,6 +51,7 @@ class NominatimGeocoder:
         if not isinstance(item, dict) or "lat" not in item:
             return fallback
         address: Mapping[str, str] = item.get("address") or {}
+        region = address.get("state") or address.get("province")
         raw = next(
             (
                 address[key]
@@ -63,6 +66,7 @@ class NominatimGeocoder:
             name or fallback.name,
             float(item["lat"]),
             float(item["lon"]),
+            region,
         )
 
 
@@ -106,9 +110,14 @@ class NominatimHotels:
 
 def _place(item: Mapping[str, Any]) -> GeoPlace:
     name = item.get("name") or str(item["display_name"]).split(",")[0]
+    address = item.get("address")
+    region = (
+        address.get("state") or address.get("province") if isinstance(address, Mapping) else None
+    )
     return GeoPlace(
         f"nominatim:{item['osm_type']}{item['osm_id']}",
         name,
         float(item["lat"]),
         float(item["lon"]),
+        region,
     )

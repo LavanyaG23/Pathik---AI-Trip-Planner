@@ -8,6 +8,7 @@ import type {
   PlaceNote,
   RouteRequest,
   TravelMode,
+  TripMode,
   TripExtras,
 } from "./types";
 
@@ -25,7 +26,7 @@ interface ApiHotel {
 }
 
 interface ApiExtras {
-  mode: TravelMode | null;
+  mode: TripMode | null;
   route_label: string;
   distance_km: number;
   travel_minutes: number;
@@ -53,7 +54,7 @@ interface ApiExtras {
 
 interface ApiRequirements {
   waypoints: string[];
-  mode: TravelMode | null;
+  mode: TripMode | null;
   days: number | null;
   travellers: number;
   mileage_kmpl: number;

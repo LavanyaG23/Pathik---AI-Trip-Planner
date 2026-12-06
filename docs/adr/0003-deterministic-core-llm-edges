@@ -1,6 +1,6 @@
 # ADR 0003: Deterministic core, LLM at the edges
 
-- Status: Proposed
+- Status: Accepted
 
 ## Context
 
@@ -14,9 +14,12 @@ it routes, splits days, picks night stops, and prices a trip with no model at al
 - **Code decides facts.** Geocoding, routing, day splitting, night-stop selection, cost arithmetic,
   mode comparison and itinerary validation are deterministic services that call tool adapters and
   the domain rules. The LLM never produces a coordinate, a distance, a duration or a price.
-- **The LLM handles language.** It classifies intent, extracts structured requirements from free
-  text, writes clarifying questions, ranks or filters candidate places the tools already returned,
-  and narrates the finished plan using only values passed to it.
+- **The LLM selects application actions and handles language.** For chat messages, it chooses one
+  allow-listed action tool (`plan_trip`, `log_expense`, `guide_question`, or `other`). The graph
+  dispatches that action to an existing application service; the model does not get direct database
+  or provider access. It can also extract structured requirements, write clarifying questions, rank
+  candidates already returned by providers, and narrate the finished plan using only values passed
+  to it.
 - **Every fact is grounded.** Stops and legs carry `source_id`s that must match tool results, and the
   `Itinerary` validator rejects anything else.
 - **The model can be removed.** If the LLM is unavailable or over budget, the rule-based parser (ported
@@ -28,7 +31,8 @@ it routes, splits days, picks night stops, and prices a trip with no model at al
 ## Consequences
 
 - Plans are reproducible and testable without model calls; most of the test suite runs offline.
-- LLM cost is bounded to a few small calls per run (parse, narrate, optional rank).
+- LLM cost is bounded to a few small calls per run (action selection, optional parse, narration, and
+  optional ranking).
 - Quality evals split into deterministic checks (always run) and LLM-judge checks (run nightly).
 - Adding a new capability usually means adding a tool or a deterministic step, not a longer prompt.
 

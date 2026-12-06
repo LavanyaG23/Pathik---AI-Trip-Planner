@@ -6,6 +6,7 @@ import truststore
 from pathik.adapters.providers.http import ProviderClient
 from pathik.adapters.providers.nominatim import NominatimGeocoder, NominatimHotels
 from pathik.adapters.providers.osrm import OsrmRouter
+from pathik.adapters.providers.sacred_sites import SacredSites
 from pathik.adapters.providers.wikipedia import WikipediaPlaces
 from pathik.core.config import Settings
 
@@ -29,11 +30,19 @@ class LiveProviders:
         nominatim = ProviderClient("nominatim", self._http, min_interval=1.1)
         osrm = ProviderClient("osrm", self._http, min_interval=0.1)
         wikipedia = ProviderClient("wikipedia", self._http, min_interval=0.15, backoff=1.5)
+        overpass = ProviderClient("overpass", self._http, min_interval=1.1, backoff=2.0)
+        wikidata = ProviderClient("wikidata", self._http, min_interval=1.0, backoff=2.0)
         self.geocoder = NominatimGeocoder(nominatim, settings.nominatim_url)
         self.hotels = NominatimHotels(nominatim, settings.nominatim_url)
         self.router = OsrmRouter(osrm, settings.osrm_url)
         self.places = WikipediaPlaces(
             wikipedia, settings.wikipedia_url, settings.provider_user_agent
+        )
+        self.sacred_sites = SacredSites(
+            overpass,
+            wikidata,
+            settings.overpass_url,
+            settings.wikidata_sparql_url,
         )
 
     async def aclose(self) -> None:

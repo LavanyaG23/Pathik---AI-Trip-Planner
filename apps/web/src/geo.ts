@@ -312,7 +312,13 @@ export interface Place extends LatLon {
 const REJECT =
   /\b(village|town|city|locality|neighbou?rhood|district|tehsil|taluk|panchayat|constituency|block|municipality|suburb|settlement|census|railway station|airport|school|college|institute|hospital|bank|company|stadium|cricket|film|politician|album|highway|road)\b/i;
 const TEMPLE =
-  /\b(temple|mandir|shrine|gurdwara|ashram|dargah|mosque|masjid|church|cathedral|monastery|stupa|jyotirlinga|shakti ?peeth|pilgrimage)\b/i;
+  /\b(temple|mandir|shrine|ashram|jyotirlinga|shakti ?peeth|pilgrimage|tirtha?)\b/i;
+const HINDU_SITE =
+  /\b(hindu(?:ism)?|mandir|jyotirlinga|shakti ?peeth|char ?dham|dhaa?m|tirtha?|vaishnav(?:ism)?|shaiv(?:ism)?|shakt(?:ism)?|shiva|shiv|vishnu|krishna|rama|ram|hanuman|durga|kali|lakshmi|ganesh|ganesha|jagannath|venkateswara|balaji|ayyappa|murugan|parvati|saraswati)\b/i;
+const OTHER_FAITH =
+  /\b(buddhist|buddhism|buddha|sikh|sikhism|jain|jainism|christian|christianity|church|cathedral|mosque|masjid|islam|muslim|dargah|synagogue|jewish|judaism|monastery|stupa|gurdwara)\b/i;
+const RELIGIOUS_SITE =
+  /\b(temple|shrine|place of worship|monastery|stupa|gurdwara|dargah|mosque|masjid|church|cathedral|synagogue|ashram|mandir)\b/i;
 const SIGHT =
   /\b(fort|fortress|palace|museum|monument|tomb|ghat|waterfall|falls|lake|national park|sanctuary|wildlife|dam|cave|caves|garden|memorial|observatory|ruins|haveli|tower|gate|hill|viewpoint|archaeological|reservoir|zoo|stepwell|baoli|heritage|cenotaph|temple complex)\b/i;
 const STRONG =
@@ -321,8 +327,9 @@ const STRONG =
 function classify(title: string, description: string): { kind: StopType; score: number } | null {
   const text = `${title} ${description}`;
   if (/\b(hotel|resort|restaurant|mall|lodge|station|airport|junction)\b/i.test(text)) return null;
-  if (REJECT.test(description) && !TEMPLE.test(text) && !STRONG.test(text)) return null;
-  const temple = TEMPLE.test(text);
+  if (OTHER_FAITH.test(text) && RELIGIOUS_SITE.test(text)) return null;
+  const temple = TEMPLE.test(text) && HINDU_SITE.test(text);
+  if (REJECT.test(description) && !temple && !STRONG.test(text)) return null;
   const sight = SIGHT.test(text);
   if (!temple && !sight) return null;
   const score = 3 + (STRONG.test(text) ? 2 : 0) + (description ? 1 : 0);

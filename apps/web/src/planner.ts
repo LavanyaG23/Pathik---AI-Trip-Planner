@@ -186,9 +186,24 @@ function optionsText(req: RouteRequest, extras: TripExtras): string {
 function planText(req: RouteRequest, plan: RoutePlan, validation: ValidationResult | null, edited: boolean): string {
   const { extras, itinerary } = plan;
   const lines: string[] = [];
-  const modeWord = extras.mode === "road" ? "by road" : extras.mode === "train" ? "by train" : "by flight";
+  const modeWord =
+    extras.mode === "local"
+      ? "city plan"
+      : extras.mode === "road"
+        ? "by road"
+        : extras.mode === "train"
+          ? "by train"
+          : "by flight";
   lines.push(`${edited ? "Updated: " : ""}${extras.routeLabel} ${modeWord}, ${extras.days} days for ${req.travellers} traveller${req.travellers > 1 ? "s" : ""}.`);
-  if (extras.mode === "road") {
+  if (extras.mode === "local") {
+    lines.push(`Local travel between stops is about ${hoursMin(extras.travelMinutes)} in total.`);
+    for (const day of itinerary.days) {
+      const visits = day.stops
+        .filter((stop) => ["sight", "temple", "food", "event", "shopping"].includes(stop.kind))
+        .map((stop) => stop.name);
+      if (visits.length > 0) lines.push(`• Day ${day.day_number}: ${joinList(visits)}`);
+    }
+  } else if (extras.mode === "road") {
     lines.push(
       `Distance: ${extras.distanceKm} km, about ${hoursMin(extras.travelMinutes)} of driving (with a traffic allowance). At ${req.driveHoursPerDay} h a day that's ${extras.travelDays} day${extras.travelDays > 1 ? "s" : ""} on the road.`,
     );
@@ -223,7 +238,11 @@ function planText(req: RouteRequest, plan: RoutePlan, validation: ValidationResu
   else if (validation) lines.push("I couldn't reach the Pathik API, so it hasn't been validated.");
   const hint = guideHint(extras.routeLabel.split(" → "));
   if (hint) lines.push(hint);
-  lines.push("Open the panel on the right for the map, hotels and cost breakdown. All costs are estimates.");
+  lines.push(
+    extras.mode === "local"
+      ? "Open the panel on the right for the map, local routes and costs. All costs are estimates."
+      : "Open the panel on the right for the map, hotels and cost breakdown. All costs are estimates.",
+  );
   return lines.join("\n");
 }
 

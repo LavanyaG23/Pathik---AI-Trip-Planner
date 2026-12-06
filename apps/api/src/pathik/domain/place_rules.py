@@ -14,8 +14,25 @@ _REJECT = re.compile(
     re.IGNORECASE,
 )
 _TEMPLE = re.compile(
-    r"\b(temple|mandir|shrine|gurdwara|ashram|dargah|mosque|masjid|church|cathedral|monastery"
-    r"|stupa|jyotirlinga|shakti ?peeth|pilgrimage)\b",
+    r"\b(temple|mandir|shrine|ashram|jyotirlinga|shakti ?peeth|pilgrimage|tirtha?)\b",
+    re.IGNORECASE,
+)
+_HINDU_SITE = re.compile(
+    r"\b(hindu(?:ism)?|mandir|jyotirlinga|shakti ?peeth|char ?dham|dhaa?m|tirtha?|"
+    r"vaishnav(?:ism)?|shaiv(?:ism)?|shakt(?:ism)?|shiva|shiv|vishnu|krishna|"
+    r"rama|ram|hanuman|durga|kali|lakshmi|ganesh|ganesha|jagannath|"
+    r"venkateswara|balaji|ayyappa|murugan|parvati|saraswati)\b",
+    re.IGNORECASE,
+)
+_OTHER_FAITH = re.compile(
+    r"\b(buddhist|buddhism|buddha|sikh|sikhism|jain|jainism|christian|christianity|"
+    r"church|cathedral|mosque|masjid|islam|muslim|dargah|synagogue|jewish|judaism|"
+    r"monastery|stupa|gurdwara)\b",
+    re.IGNORECASE,
+)
+_RELIGIOUS_SITE = re.compile(
+    r"\b(temple|shrine|place of worship|monastery|stupa|gurdwara|dargah|mosque|masjid|"
+    r"church|cathedral|synagogue|ashram|mandir)\b",
     re.IGNORECASE,
 )
 _SIGHT = re.compile(
@@ -36,13 +53,15 @@ _NOT_A_SIGHT = re.compile(
 
 
 def classify_place(title: str, description: str) -> tuple[StopType, int] | None:
-    """The kind and a ranking score for a Wikipedia page, or None when it is not a sight."""
+    """Rank Wikipedia sights, allowing religious stops only when identified as Hindu."""
     text = f"{title} {description}"
     if _NOT_A_SIGHT.search(text):
         return None
-    if _REJECT.search(description) and not _TEMPLE.search(text) and not _STRONG.search(text):
+    if _OTHER_FAITH.search(text) and _RELIGIOUS_SITE.search(text):
         return None
-    temple = bool(_TEMPLE.search(text))
+    temple = bool(_TEMPLE.search(text) and _HINDU_SITE.search(text))
+    if _REJECT.search(description) and not temple and not _STRONG.search(text):
+        return None
     sight = bool(_SIGHT.search(text))
     if not temple and not sight:
         return None
