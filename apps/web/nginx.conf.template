@@ -3,6 +3,7 @@ server {
     server_name _;
     root /usr/share/nginx/html;
     index index.html;
+    proxy_ssl_server_name on;
 
     location = /healthz {
         proxy_pass ${API_UPSTREAM}/healthz;
